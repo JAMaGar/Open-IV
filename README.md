@@ -1,4 +1,4 @@
-# Open-IV 1.1.2
+# Open-IV 1.1.3
 
 Programa de controle do **Keithley 2400 SourceMeter** (RS-232) para:
 
@@ -97,6 +97,8 @@ T_ponto = atraso de fonte (:SOUR:DEL) + medida (NPLC/60 s; x3 com autozero; x2 s
 
 - Metadados e pasta raiz.
 - Terminais frontal/traseiro, 2/4 fios, modo da saída desligada, display, autozero.
+- Comunicação: sincronismo `*OPC?` ou só pausas, controle de fluxo e conferência do estado do 2400.
+- **Limites da amostra:** tensão máxima e compliance máximo (ver a seção 7).
 - Calibração da sobrecarga e teste de larguras.
 - Console SCPI.
 
@@ -113,7 +115,7 @@ O padrão segue `01_Gestao/Padrao_Arquivos_e_Metadados.md`.
   - acréscimos: `config_instrumento` (terminais, 4 fios, saída desligada, autozero, baud, rede, sobrecarga) e `resumo_*` (B/A, V_set, larguras reais etc.).
 - **Colunas com unidade:**
   - I-V: `t_s, V_set_V, V_med_V, I_A, compliance_flag, laco, segmento`;
-  - pulsos: `n, V_write_V, w_nominal_ms, w_calibrada_ms, t_write_real_ms, passos_pulso, I_write_A, atraso_leitura_ms, V_read_V, I_read_A, R_ohm, G_S, t_s`;
+  - pulsos: `n, V_write_V, w_nominal_ms, w_calibrada_ms, t_write_real_ms, passos_pulso, I_write_A, atraso_leitura_ms, V_read_V, I_read_A, R_ohm, G_S, t_s`. Com leitura imediata, também `atraso_leitura_imediata_ms, janela_leitura_imediata_ms, I_read_imediata_A, I_read_imediata_std_A, I_read_imediata_1o_passo_A, R_imediata_ohm`;
   - retenção: `t_s, V_read_V, I_A, I_std_A`;
   - ciclos: `ciclo, I_LRS_read_A, I_HRS_read_A, razao, V_set_V, V_reset_V, t_s`;
   - V_oc: `t_s, V_V`.
@@ -125,9 +127,13 @@ O padrão segue `01_Gestao/Padrao_Arquivos_e_Metadados.md`.
 
 ## 4. Instalação e uso
 
-- **Instalar:** execute `instalar.bat`. Ele cria `%LOCALAPPDATA%\Open-IV` com um ambiente Python próprio, roda o autoteste e cria o atalho `Open-IV.vbs` na Área de Trabalho.
+- **Instalar ou atualizar:** execute `instalar.bat`.
+  - Na primeira vez, ele cria `%LOCALAPPDATA%\Open-IV` com um ambiente Python próprio, roda o autoteste e cria o atalho `Open-IV.vbs` na Área de Trabalho.
+  - Para atualizar, rode o mesmo arquivo. Ele mostra a versão antiga e a nova, avisa se o programa estiver aberto, só reinstala as dependências se elas mudaram e pergunta se deve rodar o autoteste (3 a 4 min).
+  - Dados e configuração não são alterados.
 - **Simulador (treinar sem o instrumento):** `python Open-IV.py --simular mis` (ou `solar`, `resistor`), ou escolha o simulador na barra de conexão. Os modelos são qualitativos e não representam nenhuma amostra.
-- **Executável único:** `build.bat` roda os testes e gera `dist\Open-IV.exe` com o PyInstaller.
+- **Executável único:** `build.bat` roda os testes e gera `dist\Open-IV.exe` com o PyInstaller. Num terminal, chame-o como `.\build.bat`.
+- **Testes no instrumento real:** `python testes\teste_serial_2400.py COM14 57600 <teste>`, sempre com um resistor nos terminais. Os testes disponíveis são `envio`, `aceite`, `alternado`, `limites` e `imediata`; os limites de segurança (1 V, 10 mA) já estão embutidos.
 - **Testes do motor:** `python testes\teste_motor.py`. São 11 grupos (temporização de pulsos, laços, G06, pulsos, sinapse, multinível, ciclos, retenção, V_oc, J-V/diodo/MPPT, cabeçalho).
 - **Configuração:** fica em `%APPDATA%\Open-IV\config.json` (porta, baud, metadados, valores de todas as abas, sobrecarga calibrada).
 
@@ -166,10 +172,54 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 - **Corrente durante o pulso:** é medida numa faixa fixa (= compliance) e com NPLC baixo. É indicativa, e não substitui a leitura.
 - **Medir V:** marcar "Medir V" com autozero dobra o tempo de medida por ponto (2 funções). Isso entra na taxa de varredura real, que está sempre na coluna `t_s`.
 - **Análises na tela** (B/A, V_set, Rs, n etc.): servem para acompanhar a medida. A análise definitiva é feita em `90_Analise` a partir dos dados brutos.
+- **Formato dos dados:** pela RS-232 o 2400 só envia texto. O formato binário é recusado com o erro `701 "ASCII only with RS-232"`, e o 2400 transmite a ~2,8 kB/s. Cada ponto de lista devolvido custa ~15 ms por elemento medido.
+- **Intervalo entre pulso e leitura de precisão:** ~300 ms no 2400 testado, por causa da troca de configuração e da transmissão dos dados do pulso. Para medir logo após o pulso, use a leitura imediata.
 
 ---
 
-## 7. Mudanças da versão 1.1.2 (19/11/2026)
+## 7. Mudanças da versão 1.1.3 (19/11/2026)
+
+### Leitura imediata após o pulso (abas Pulsos e Sinapse)
+
+Campo "Leitura imediata: passos". Com N > 0, a lista do pulso passa a ser `[base, V_pulso × k, V_leitura × N, base]`, executada inteira pelo 2400. A corrente é medida a partir de ~T0 (≈ 0,6 ms) depois do fim do pulso.
+
+- **Média:** usa a 2ª metade dos N passos. A corrente do 1º passo é gravada à parte, porque em capacitores mostra o transitório.
+- **Leitura de precisão:** continua opcional. Com ela ligada, o arquivo tem as duas leituras; com ela desligada, `I_read_A` é a imediata.
+- **Limitações:**
+  - A leitura imediata usa o NPLC e a faixa fixa do pulso (= compliance), portanto é mais ruidosa e pouco sensível a correntes muito menores que o compliance.
+  - Só vale para pulsos feitos com passos (até ~60 × T0). Nos pulsos mais longos, o programa avisa e faz só a de precisão.
+  - Cada passo a mais aumenta a resposta do 2400 (~15 ms por passo com 3 elementos). Com N = 20, a leitura de precisão chega ~190 ms mais tarde.
+- **Medido no 2400** (resistor de 100 kΩ, ±1 V, 10 ms, leitura a 0,5 V, N = 20):
+  - imediata: R = 99,55 kΩ, ruído relativo de 0,09 %, janela de média de 6,8 a 13,2 ms após o pulso;
+  - precisão: R = 99,58 kΩ, ~500 ms após o pulso;
+  - referência sem leitura imediata: 307 ms entre o pulso e a leitura de precisão (273 ms sem a conferência de estado).
+
+### Limites da amostra (aba Instrumento)
+
+Campos de tensão máxima e de compliance máximo. Valores ≥ 21 V e ≥ 1,05 A significam "sem limite". A proteção tem três camadas:
+
+1. **O programa recusa** qualquer nível, lista, limite da fonte de corrente ou compliance acima do limite, antes de enviar qualquer coisa. Isso vale para todas as abas e para o console SCPI, onde comandos como `:SOUR:VOLT 5`, `:VOLT 3` (no 2400 o `SOURce` é opcional), `:SOUR:LIST:VOLT ...`, `:SOUR:VOLT:RANG 20` e `:SENS:CURR:PROT 0.1` são bloqueados.
+2. **Faixa da fonte fixa** (`:SOUR:SWE:RANG FIX`). O 2400 recusa com `-221 Settings conflict` níveis acima da faixa (0,21 / 2,1 / 21 V), mesmo que um comando escape do programa. Verificado no aparelho: com limite de 1 V, pedir 3 V direto foi recusado e o nível ficou em 0 V.
+3. **`:SOUR:VOLT:PROT 20`.** É o menor valor que o 2400 aceita: pedidos de 1, 5 ou 12 V ficaram em 20 V. Sem limite, volta a 210 V.
+
+Os limites ficam registrados no cabeçalho de cada arquivo (`limite_V_amostra`, `limite_I_amostra_A`) e são reaplicados a cada medida, com o que estiver na aba Instrumento.
+
+### Formato binário (avaliado e descartado)
+
+O 2400 recusa `:FORM:DATA SREAL` e `REAL,32` pela RS-232 (erro 701). O formato binário só funcionaria por GPIB.
+
+### Instalação e build
+
+- **`instalar.bat`:** mostra a versão, faz atualização, avisa se o programa estiver aberto, só reinstala as dependências se elas mudaram, torna o autoteste opcional na atualização e remove arquivos de versões antigas.
+- **`build.bat`:** mostra a versão e confere se o PyInstaller deu certo.
+
+### Testes
+
+- **Simulador:** reproduz o `-221` da faixa fixa.
+- **Novos grupos:** 10e (limites) e 10f (leitura imediata) em `testes/teste_motor.py`.
+- **Teste no aparelho:** novos testes `limites` e `imediata` em `testes/teste_serial_2400.py`.
+
+## 7a. Mudanças da versão 1.1.2 (19/11/2026)
 
 Validado no 2400 real com um resistor de 100 kΩ, sem nenhum erro na fila: 100 listas de 200 pontos e 20 de 2500; T0 medido 10× (0,633 a 0,638 ms); laço de 401 pontos; 5 min de pulsos alternados. No osciloscópio, o trem de 10 ms / 50 ms saiu com os valores nominais, e o pulso de 1 ms (2 × T0) deu 1,28 ms.
 
@@ -183,7 +233,7 @@ Validado no 2400 real com um resistor de 100 kΩ, sem nenhum erro na fila: 100 l
 - **Simulador:** modela o buffer de entrada e reproduz o `-363` quando o `*OPC?` está desligado. Novos testes em `testes/teste_motor.py` (seções 10c e 10d).
 - **`testes/teste_serial_2400.py`:** testes no instrumento real (envio de listas, aceitação e pulsos alternados), com os limites de segurança embutidos.
 
-## 7a. Mudanças da versão 1.1.1 (19/11/2026)
+## 7b. Mudanças da versão 1.1.1 (19/11/2026)
 
 Teste no 2400 real (SN 0978216) em 19/11/2026:
 
@@ -199,7 +249,7 @@ Correções:
 - **Osciloscópio:** novo trem contínuo de pulsos (aba Instrumento).
 - **Simulador:** agora rejeita comandos com mais de 100 valores, como o 2400.
 
-## 7b. Mudanças da versão 1.1 (12/11/2026)
+## 7c. Mudanças da versão 1.1 (12/11/2026)
 
 - **Pulsos:** passaram a ser k passos sem atraso (largura = k × T0, com T0 recalibrado a cada medida no nível de base). A correção pulso a pulso foi removida; a nova coluna `w_calibrada_ms` traz a largura usada na análise.
 - **Instrumento:** novo diagnóstico do atraso de fonte e teste de larguras com média dos carimbos.

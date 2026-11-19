@@ -409,7 +409,8 @@ class App(ctk.CTk):
                "config_instrumento": {"terminais": k.cfg["terminais"], "quatro_fios": k.cfg["quatro_fios"],
                                       "saida_off": k.cfg["modo_off"], "autozero_DC": k.cfg["autozero"],
                                       "display_off": k.cfg["display_off"], "baud": k.baud, "rede_Hz": k.lfr,
-                                      "sobrecarga_SDM_ms": round(k.sobrecarga_s * 1e3, 4)},
+                                      "sobrecarga_SDM_ms": round(k.sobrecarga_s * 1e3, 4),
+                                      "limite_V_amostra": k.v_max, "limite_I_amostra_A": k.i_max},
                "temporizacao": "listas executadas pelo 2400 (custom sweep); t_s = carimbo de tempo do 2400",
                "arquivo_gravado_em": datetime.now().isoformat(timespec="seconds")}
         for kk, v in (arq.resumo or {}).items():

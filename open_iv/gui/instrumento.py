@@ -74,6 +74,14 @@ class AbaInstrumento(ctk.CTkScrollableFrame):
         nota(c2, "*OPC?: cada bloco de lista espera a confirmacao do 2400 (evita o -363). XON/XOFF e a reserva: "
                  "exige FLOW-CTRL = XON-XOFF no 2400 (MENU > COMMUNICATION > RS-232). A conferencia le de volta "
                  ":SOUR:DEL, :TRIG:COUN e a lista (alguns ms a mais entre pulso e leitura quando algo muda).")
+        secao(c2, "LIMITES DA AMOSTRA")
+        self.campos["v_max"] = Campo(c2, "Tensao maxima na amostra (>= 21 = sem limite)", 21, "V")
+        self.campos["v_max"].pack(fill="x", pady=2)
+        self.campos["i_max"] = Campo(c2, "Compliance maximo (>= 1,05 = sem limite)", 1.05, "A")
+        self.campos["i_max"].pack(fill="x", pady=2)
+        nota(c2, "Valem para todas as abas e para o console SCPI: o programa recusa niveis, listas e compliance "
+                 "acima do limite antes de enviar. Com limite de tensao, a faixa da fonte fica fixa e o 2400 "
+                 "tambem recusa niveis acima dela (0,21 / 2,1 / 21 V). O :SOUR:VOLT:PROT do 2400 nao desce de 20 V.")
         Btn(c2, "Aplicar configuracao", "primary", command=self.aplicar).pack(fill="x", pady=(6, 2))
         secao(c2, "TEMPORIZACAO DOS PULSOS")
         self.campos["sobrecarga_ms"] = Campo(c2, "Sobrecarga por ponto (calibrada)", 1.5, "ms")
@@ -154,9 +162,17 @@ class AbaInstrumento(ctk.CTkScrollableFrame):
             k.sincronismo = "opc" if self.campos["sincronismo"].get() == SINCRONISMOS[0] else "pausa"
             k.conferir_estado = bool(self.campos["conferir"].get())
             k.sobrecarga_s = max(0.0, self.campos["sobrecarga_ms"].val / 1e3)
+            v_max, i_max = self.limites()
         except ValueError as e:
             messagebox.showerror("Valor invalido", str(e))
             return
+        if (v_max, i_max) != (k.v_max, k.i_max):
+            if self.app.ocupado():
+                messagebox.showwarning("Ocupado", "Os limites da amostra so mudam com a medida parada.")
+            else:
+                k.definir_limites(v_max, i_max)
+                self.app.log("Limites da amostra: " + (f"{v_max:g} V" if v_max is not None else "tensao sem limite")
+                             + ", " + (f"{i_max:g} A" if i_max is not None else "compliance sem limite"), "warn")
         if k.connected and not self.app.ocupado():
             try:
                 k.aplicar_cfg_instrumento()
@@ -169,6 +185,13 @@ class AbaInstrumento(ctk.CTkScrollableFrame):
 
     def xonxoff(self):
         return self.campos["fluxo"].get() == FLUXOS[1]
+
+    def limites(self):
+        """(v_max, i_max) da aba; None = sem limite (>= 21 V ou >= 1,05 A, o maximo do 2400)."""
+        v, i = abs(self.campos["v_max"].val), abs(self.campos["i_max"].val)
+        if v == 0 or i == 0:
+            raise ValueError("Os limites da amostra devem ser maiores que zero.")
+        return (v if v < 21 else None), (i if i < 1.05 else None)
 
     def _procurar(self):
         d = filedialog.askdirectory(title="Pasta raiz dos dados")
@@ -264,13 +287,22 @@ class AbaInstrumento(ctk.CTkScrollableFrame):
         self._rodar(f)
 
     # ------------------------------------------------------------ console
+    def _permitido(self):
+        try:
+            self.app.k.checar_comando(self.cmd.txt)
+            return True
+        except Exception as e:
+            self.app.log(f"Comando recusado: {e}", "error")
+            messagebox.showerror("Limite da amostra", str(e))
+            return False
+
     def _enviar(self):
-        if self._ok():
+        if self._ok() and self._permitido():
             self.app.k.write(self.cmd.txt)
             self.app.log(f">> {self.cmd.txt}", "tx")
 
     def _consultar(self):
-        if self._ok():
+        if self._ok() and self._permitido():
             r = self.app.k.query(self.cmd.txt, timeout=5.0)
             self.app.log(f">> {self.cmd.txt}", "tx")
             self.app.log(f"<< {r}", "rx")

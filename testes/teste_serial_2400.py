@@ -120,11 +120,82 @@ def alternado(k, duracao=300.0):
     return 0 if ok else 1
 
 
+def limites(k):
+    """Limites da amostra: 1 V / 10 mA. O nivel proibido (3 V) so e enviado com a SAIDA DESLIGADA."""
+    falhas = 0
+    m = Motor(Contexto(k, log=log))
+    k.definir_limites(V_MAX, I_MAX)
+    prot = k.query(":SOUR:VOLT:PROT?")
+    m.iniciar()
+    try:
+        k.config_fonte_v(I_MAX, NPLC_MIN, I_MAX, medir_v=False, autozero=False, faixa_v=V_MAX)
+        r = m._lista([0.0, 1.0, -1.0, 0.0], 0.0)
+        rang = k.query(":SOUR:VOLT:RANG?"); swe = k.query(":SOUR:SWE:RANG?")
+        ok = len(r["I"]) == 4 and not k.erros()
+        log(f"lista +-1 V com limite de 1 V: {'OK' if ok else 'FALHA'}; faixa da fonte {rang} V, SWE:RANG {swe}, "
+            f":SOUR:VOLT:PROT {prot} V", "ok" if ok else "error")
+        falhas += not ok
+        try:
+            m._lista([0.0, 1.5, 0.0], 0.0)
+            log("lista com 1,5 V NAO foi recusada", "error"); falhas += 1
+        except ErroInstrumento as e:
+            log(f"lista com 1,5 V recusada pelo programa: {e}", "ok")
+        k.saida(False)                               # camada 2 testada com a saida desligada
+        k.write(":SOUR:VOLT:MODE FIX")
+        k.write(":SOUR:VOLT:LEV 3")
+        e = k.erros()
+        lev = k.query(":SOUR:VOLT:LEV?")
+        ok = any("-221" in x for x in e) and abs(float(lev)) < 1.01
+        log(f"nivel de 3 V enviado direto (saida desligada): erros {e}; nivel programado {lev}",
+            "ok" if ok else "error")
+        falhas += not ok
+        k.write(":SOUR:VOLT:LEV 0")
+    finally:
+        m.finalizar()
+    k.definir_limites(None, None)
+    prot = k.query(":SOUR:VOLT:PROT?"); e = k.erros()
+    log(f"sem limite: :SOUR:VOLT:PROT {prot} V, erros {e}", "ok" if not e else "error")
+    return falhas + bool(e)
+
+
+def imediata(k, n=20):
+    """Pulsos alternados +-1 V, 10 ms, leitura a 0,5 V: imediata (n passos) + precisao, e so imediata."""
+    falhas = 0
+    for precisao in (True, False):
+        linhas, erros_log = [], []
+        m = Motor(Contexto(k, log=lambda msg, tag="info": erros_log.append(msg) if tag in ("error", "warn") else None,
+                           ao_arquivo=lambda a: linhas.extend(a.linhas)))
+        p = dict(modo="Alternado", V_set=1.0, V_reset=-1.0, w_set=0.01, w_reset=0.01, n_pulsos=20, V_read=0.5,
+                 t_read=0.2, media_read=0.1, nplc_read=1, base=0.0, nplc_pulso=0.01, compliance=I_MAX, periodo=0,
+                 reset_ref=None, etapa="TESTE-IMED", aleatorio=False, n_leitura_imediata=n, leitura_precisao=precisao)
+        t0 = time.perf_counter()
+        m.exp_pulsos(p)
+        dt = time.perf_counter() - t0
+        lp = [l for l in linhas if l.get("n", 0) > 0]
+        Ri = np.array([l["R_imediata_ohm"] for l in lp]); ai = np.array([l["atraso_leitura_imediata_ms"] for l in lp])
+        ji = np.array([l["janela_leitura_imediata_ms"] for l in lp])
+        si = np.array([l["I_read_imediata_std_A"] for l in lp]) / np.array([abs(l["I_read_imediata_A"]) for l in lp])
+        Rp = np.array([l["R_ohm"] for l in lp]); ap_ = np.array([l["atraso_leitura_ms"] for l in lp])
+        w = np.array([l["w_calibrada_ms"] for l in lp])
+        e = k.erros()
+        ok = not e and not erros_log and np.all(np.abs(Ri / 1e5 - 1) < 0.05)
+        falhas += not ok
+        log(f"{'imediata + precisao' if precisao else 'so imediata'}: {len(lp)} pulsos em {dt:.1f} s "
+            f"({dt / max(1, len(lp)) * 1e3:.0f} ms/pulso); w {w.min():.3f}-{w.max():.3f} ms", "ok" if ok else "error")
+        log(f"   imediata: R {Ri.mean()/1e3:.2f} kOhm (+-{Ri.std()/1e3:.2f}), ruido relativo {np.median(si)*100:.2f} %, "
+            f"janela {np.median(ai):.2f} a {np.median(ai + ji):.2f} ms apos o fim do pulso")
+        log(f"   I_read do arquivo: R {Rp.mean()/1e3:.2f} kOhm (+-{Rp.std()/1e3:.3f}), atraso mediano {np.median(ap_):.1f} ms"
+            + ("" if precisao else " (= imediata)"))
+        if e or erros_log:
+            log(f"   erros: {e} {erros_log}", "error")
+    return falhas
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("porta")
     ap.add_argument("baud", type=int)
-    ap.add_argument("teste", choices=["envio", "aceite", "alternado", "conexao"])
+    ap.add_argument("teste", choices=["envio", "aceite", "alternado", "limites", "imediata", "conexao"])
     ap.add_argument("--sinc", choices=["opc", "pausa"], default="opc")
     ap.add_argument("--fluxo", choices=["nenhum", "xonxoff"], default="nenhum")
     ap.add_argument("--n200", type=int, default=0)
@@ -155,6 +226,10 @@ def main():
             falhas += aceite(k)
         elif a.teste == "alternado":
             falhas += alternado(k)
+        elif a.teste == "limites":
+            falhas += limites(k)
+        elif a.teste == "imediata":
+            falhas += imediata(k)
     finally:
         try:
             k.write(":OUTP OFF")

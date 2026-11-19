@@ -392,6 +392,7 @@ class AbaMedida(ctk.CTkFrame):
         except Exception as e:
             messagebox.showerror("Parametro invalido", str(e))
             return
+        self.app.inst.aplicar(silencioso=True)      # vale o que esta na aba Instrumento (limites inclusive)
         meta = self.app.metadados()
         if self.app.autosalvar() and not meta.get("pad"):
             if not messagebox.askyesno("Pad nao informado",

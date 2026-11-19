@@ -305,6 +305,7 @@ class SimTransporte:
             "sdel": 0.0, "tdel": 0.0, "tcoun": 1, "nplc": 1.0, "azer": True,
             "iprot": 1.05e-4, "vprot": 21.0, "elems": ["VOLT", "CURR", "TIME", "STAT"],
             "saida": False, "display": True, "funcs": ["CURR"], "t0": 0.0,
+            "vrang": None, "swe_rang": "BEST",   # faixa da fonte (None = AUTO) e :SOUR:SWE:RANG
         }
         self.erros.clear() if hasattr(self, "erros") else None
 
@@ -356,6 +357,15 @@ class SimTransporte:
         elif h in (":SOUR:VOLT:MODE", ":SOUR:CURR:MODE"):
             f = "VOLT" if "VOLT" in h else "CURR"
             s["modo"][f] = "LIST" if arg.startswith("LIST") else ("SWE" if arg.startswith("SWE") else "FIX")
+        elif h == ":SOUR:VOLT:RANG":
+            v = abs(num())
+            s["vrang"] = next((r for r in (0.2, 2.0, 20.0, 200.0) if v <= r * 1.05), 200.0)
+        elif h == ":SOUR:VOLT:RANG:AUTO":
+            s["vrang"] = None if arg in ("ON", "1") else (s["vrang"] or 20.0)
+        elif h == ":SOUR:SWE:RANG":
+            s["swe_rang"] = arg[:4]
+        elif h in (":SOUR:VOLT:LEV", ":SOUR:VOLT") and s["vrang"] and abs(num()) > s["vrang"] * 1.05:
+            self._erro('-221,"Settings conflict"')     # como no 2400 real: nivel acima da faixa fixa
         elif h in (":SOUR:VOLT:LEV", ":SOUR:VOLT", ":SOUR:CURR:LEV", ":SOUR:CURR"):
             f = "VOLT" if "VOLT" in h else "CURR"
             s["lev"][f] = num()
@@ -366,6 +376,9 @@ class SimTransporte:
             vals = [float(x) for x in arg.split(",")]
             if len(vals) > 100:          # como no 2400 real: comando rejeitado
                 self._erro('-223,"Too much data"')
+            elif (f == "VOLT" and s["vrang"] and s["swe_rang"] == "FIX"
+                  and max(abs(v) for v in vals) > s["vrang"] * 1.05):
+                self._erro('-221,"Settings conflict"')
             elif h.endswith(":APP"):
                 if len(s["lista"][f]) + len(vals) > 2500:
                     self._erro('-223,"Too much data"')

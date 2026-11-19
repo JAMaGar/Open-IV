@@ -226,6 +226,12 @@ def _campos_leitura_pulso(self, pf):
     self.add(pf, "media_read", Campo(pf, "Media do ultimo trecho", 0.1, "s"))
     self.add(pf, "nplc_read", Campo(pf, "NPLC da leitura", 1))
     self.add(pf, "faixa_i", Opcao(pf, "Faixa de corrente da leitura", FAIXAS_I))
+    self.add(pf, "n_imediata", Campo(pf, "Leitura imediata: passos (0 = nao)", 0,
+                                     dica="Passos a V de leitura na MESMA lista do pulso: mede ~T0 (~0,6 ms) apos o "
+                                          "fim do pulso, em vez de ~110 ms. Usa o NPLC e a faixa fixa (= compliance) "
+                                          "do pulso, entao e mais ruidosa. Media na 2a metade dos passos. "
+                                          "So para pulsos ate ~60 x T0."))
+    self.add(pf, "leitura_precisao", Marca(pf, "Fazer tambem a leitura de precisao", True))
 
 
 def _campos_pulso_comuns(self, pf):
@@ -242,7 +248,8 @@ def _p_leitura(c):
     return dict(V_read=c["V_read"].val, t_read=c["t_read"].val, media_read=c["media_read"].val,
                 nplc_read=c["nplc_read"].val, faixa_i=_faixa(c["faixa_i"].get()),
                 base=c["base"].val, nplc_pulso=c["nplc_pulso"].val, compliance=c["compliance"].val,
-                auto_corrigir=c["auto_corrigir"].get())
+                auto_corrigir=c["auto_corrigir"].get(), n_leitura_imediata=max(0, int(c["n_imediata"].val)),
+                leitura_precisao=c["leitura_precisao"].get())
 
 
 class AbaPulsos(AbaMedida):

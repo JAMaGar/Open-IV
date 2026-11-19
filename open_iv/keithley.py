@@ -19,6 +19,7 @@ fim da lista; o PC nao participa da temporizacao. A largura REAL e obtida dos
 carimbos de tempo (TIME) do proprio 2400: para a lista [V_base, V_pulso, V_base]
 a largura e t[2] - t[1] (inicio do passo do pulso ate o inicio do passo seguinte).
 """
+import re
 import threading
 import time
 
@@ -79,6 +80,13 @@ class Keithley2400:
         self.conferir_estado = True     # le de volta :SOUR:DEL?, :TRIG:COUN? etc. quando a config muda
         self.recuperar = True           # erro na fila -> reenvia a configuracao completa e repete o preparo
         self._ultima_cfg = None         # (metodo, kwargs) da ultima config_fonte_v/config_fonte_i
+        # Limites da amostra (1.1.3). None = sem limite alem do proprio 2400. Camadas:
+        #   1) o programa recusa qualquer nivel/lista/compliance acima (inclusive no console SCPI);
+        #   2) com v_max, a faixa da fonte fica FIXA (:SOUR:SWE:RANG FIX): o 2400 recusa niveis
+        #      acima da faixa (0,21 / 2,1 / 21 V) com -221, mesmo que um comando escape do programa;
+        #   3) :SOUR:VOLT:PROT 20 (o menor valor que o 2400 aceita; medido em 19/11/2026).
+        self.v_max = None
+        self.i_max = None
 
     # ------------------------------------------------------------------ baixo nivel
     @property
@@ -214,6 +222,79 @@ class Keithley2400:
         self.write(":SOUR:DEL:AUTO OFF")
         self.write(":TRIG:DEL 0")
         self.write(":ARM:COUN 1")
+        if self.v_max is not None and self.v_max <= 20:
+            self.write(":SOUR:VOLT:PROT 20")
+
+    # ------------------------------------------------------------------ limites da amostra
+    def definir_limites(self, v_max=None, i_max=None):
+        """v_max (V) e i_max (A); None = sem limite. Descarta o cache para reaplicar as faixas."""
+        v_max = None if v_max is None else abs(float(v_max))
+        i_max = None if i_max is None else abs(float(i_max))
+        if (v_max, i_max) != (self.v_max, self.i_max):
+            self.v_max, self.i_max = v_max, i_max
+            self.invalidar_cache()
+            if self.connected:   # 210 V = sem limite (valor de fabrica lido no 2400)
+                self.write(":SOUR:VOLT:PROT " + ("20" if v_max is not None and v_max <= 20 else "210"))
+
+    def faixa_limite(self):
+        """Menor faixa de fonte do 2400 que cobre v_max (os niveis ficam presos a ela)."""
+        for f in (0.2, 2.0, 20.0, 200.0):
+            if self.v_max is not None and self.v_max <= f * 1.05:
+                return f
+        return None
+
+    def _checar_v(self, valores, oque):
+        if self.v_max is None:
+            return
+        m = max(abs(float(v)) for v in valores)
+        if m > self.v_max * (1 + 1e-9) + 1e-12:
+            raise ErroInstrumento(f"{oque}: {m:g} V acima do limite da amostra ({self.v_max:g} V, aba Instrumento). "
+                                  "Nada foi enviado ao 2400.")
+
+    def _checar_i(self, valores, oque):
+        if self.i_max is None:
+            return
+        m = max(abs(float(v)) for v in valores)
+        if m > self.i_max * (1 + 1e-9) + 1e-15:
+            raise ErroInstrumento(f"{oque}: {m:g} A acima do limite da amostra ({self.i_max:g} A, aba Instrumento). "
+                                  "Nada foi enviado ao 2400.")
+
+    def checar_comando(self, cmd):
+        """
+        Console SCPI: recusa comandos que levariam a fonte, a faixa ou o compliance acima dos
+        limites da amostra (ex.: ':SOUR:VOLT 5', 'sour:list:volt 0,3', ':SENS:CURR:PROT 0.1').
+        """
+        for parte in cmd.split(";"):
+            partes = parte.strip().upper().split(None, 1)
+            if len(partes) < 2:
+                continue
+            h, arg = partes
+            seg = [x for x in h.strip(":").split(":") if x]
+            nums = [float(x) for x in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:E[-+]?\d+)?", arg)]
+            if not nums or any(x.startswith(("DEL", "MODE", "POIN", "AUTO", "COUN")) for x in seg):
+                continue
+            # no 2400 SOURce e SENSe sao opcionais (':VOLT 3' = fonte): sem raiz, vale como os dois
+            sem_raiz = bool(seg) and seg[0].startswith(("VOLT", "CURR", "LIST"))
+            sour = sem_raiz or any(x.startswith("SOUR") for x in seg)
+            sens = sem_raiz or any(x.startswith("SENS") for x in seg)
+            prot = any(x.startswith("PROT") for x in seg)
+            volt = any(x.startswith("VOLT") for x in seg)
+            curr = any(x.startswith("CURR") for x in seg)
+            txt = parte.strip()
+            if volt and any(x.startswith("RANG") for x in seg):
+                f = self.faixa_limite()
+                if f is not None and max(abs(x) for x in nums) > f * 1.05:
+                    raise ErroInstrumento(f"{txt}: faixa acima da menor que cobre o limite da amostra "
+                                          f"({f:g} V para {self.v_max:g} V). Nada foi enviado ao 2400.")
+                continue
+            if sour and volt and not prot:
+                self._checar_v(nums, txt)
+            if sour and curr and not prot:
+                self._checar_i(nums, txt)
+            if sens and prot and curr:
+                self._checar_i(nums, txt)
+            if sens and prot and volt:
+                self._checar_v(nums, txt)
 
     def restaurar_estado(self):
         """
@@ -351,6 +432,9 @@ class Keithley2400:
         """Fonte de tensao, mede corrente."""
         self._ultima_cfg = (self.config_fonte_v, dict(compliance=compliance, nplc=nplc, faixa_i=faixa_i,
                                                       medir_v=medir_v, autozero=autozero, faixa_v=faixa_v))
+        self._checar_i([compliance], "compliance")
+        if self.v_max is not None:
+            faixa_v = min(self.v_max, max(0.2, float(faixa_v))) if faixa_v is not None else self.v_max
         az = self.cfg["autozero"] if autozero is None else autozero
         if self._cache.get(":SOUR:FUNC") != "VOLT":
             self._cache.pop(":OUTP", None)     # religa a saida na proxima lista
@@ -374,7 +458,8 @@ class Keithley2400:
         if faixa_v is not None:
             self.set(":SOUR:VOLT:RANG:AUTO", "OFF")
             self.set(":SOUR:VOLT:RANG", max(0.2, float(faixa_v)))
-        self.set(":SOUR:SWE:RANG", "BEST")
+        # com limite, a faixa fica fixa: o 2400 recusa (-221) niveis acima dela
+        self.set(":SOUR:SWE:RANG", "FIX" if self.v_max is not None else "BEST")
         elems = "VOLT,CURR,TIME,STAT" if medir_v else "CURR,TIME,STAT"
         self.set(":FORM:ELEM", elems)
         self._modo = "V"
@@ -388,6 +473,8 @@ class Keithley2400:
         """Fonte de corrente (I = 0 para V_oc), mede tensao."""
         self._ultima_cfg = (self.config_fonte_i, dict(limite_v=limite_v, nplc=nplc, faixa_v=faixa_v,
                                                       corrente=corrente, faixa_i=faixa_i, autozero=autozero))
+        self._checar_v([limite_v], "limite de tensao da fonte de corrente")
+        self._checar_i([corrente], "fonte de corrente")
         az = self.cfg["autozero"] if autozero is None else autozero
         if self._cache.get(":SOUR:FUNC") != "CURR":
             self._cache.pop(":OUTP", None)
@@ -485,6 +572,7 @@ class Keithley2400:
         n = len(valores)
         if n < 1 or n > MAX_PONTOS_LISTA:
             raise ValueError(f"A lista deve ter de 1 a {MAX_PONTOS_LISTA} pontos (tem {n}).")
+        (self._checar_v if func == "VOLT" else self._checar_i)(list(valores) + [bias], "lista")
         sour_del = max(0.0, float(sour_del))
         with self.lock:
             for tentativa in (1, 2):
@@ -540,6 +628,7 @@ class Keithley2400:
 
     def ponto_fixo(self, nivel, func="VOLT"):
         """Ponto a ponto (modo FIX): aplica o nivel e mede uma vez."""
+        (self._checar_v if func == "VOLT" else self._checar_i)([nivel], "nivel")
         with self.lock:
             self.set(f":SOUR:{func}:MODE", "FIX")
             self.set(":TRIG:COUN", 1)
@@ -562,6 +651,7 @@ class Keithley2400:
 
     def nivel(self, valor, func="VOLT"):
         """Aplica um nivel DC (modo FIX) sem medir."""
+        (self._checar_v if func == "VOLT" else self._checar_i)([valor], "nivel")
         self.set(f":SOUR:{func}:MODE", "FIX")
         self.write(f":SOUR:{func}:LEV {fmt(valor)}")
 

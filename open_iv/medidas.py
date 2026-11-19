@@ -343,17 +343,21 @@ class Motor:
         return T0
 
     def pulso(self, Vw, largura, base=0.0, nplc=0.01, compliance=0.01, faixa_i=None,
-              auto_corrigir=True):
+              auto_corrigir=True, n_leitura=0, V_leitura=None):
         """
         Pulso temporizado pelo 2400.
           largura <= MAX_PASSOS x T0: lista [base, Vw x k, base] com atraso 0; largura = k x T0
           largura maior: lista [base, Vw, base] com atraso = largura - offset (offset medido)
         Retorna W_cal (largura pela calibracao, resolucao ~T0) e W_real (carimbos, +-0,98 ms).
+        n_leitura > 0 (so no regime de passos): leitura imediata, n passos a V_leitura na MESMA
+        lista, logo apos o pulso: [base, Vw x k, V_leitura x n, base]. Mede ~T0 apos o fim do
+        pulso, mas com o NPLC e a faixa fixa do pulso (mais ruido que a leitura de precisao).
         """
         faixa = faixa_i if faixa_i else compliance
         T0 = self.k.T0.get(nplc) or self.calibrar_T0(nplc, base, compliance, faixa)
+        Vl = Vw if V_leitura is None else V_leitura
         self.k.config_fonte_v(compliance, nplc, faixa, medir_v=False, autozero=False,
-                              faixa_v=max(abs(Vw), abs(base), 0.2))
+                              faixa_v=max(abs(Vw), abs(base), abs(Vl) if n_leitura else 0.0, 0.2))
         aviso = ""
         if largura <= self.MAX_PASSOS_PULSO * T0 + 0.5 * T0:
             k = max(1, int(round(largura / T0)))
@@ -368,10 +372,22 @@ class Motor:
             sd = max(0.0, largura - off)
             W_cal = sd + off
             regime = "atraso"
-        lista = [base] + [Vw] * k + [base]
+        n_l = int(n_leitura) if regime == "passos" else 0
+        if n_leitura and not n_l:
+            aviso = (aviso + "; " if aviso else "") + (
+                f"leitura imediata so para pulsos ate {self.MAX_PASSOS_PULSO * T0 * 1e3:.0f} ms (feita so a de precisao)")
+        lista = [base] + [Vw] * k + [Vl] * n_l + [base]
         r = self._lista(lista, sd, bias=base)
         t = r["t"]
         W = float(t[k + 1] - t[1])
+        imed = {}
+        if n_l:
+            Il, tl = r["I"][k + 1:k + 1 + n_l], t[k + 1:k + 1 + n_l]
+            sel = slice(n_l // 2, n_l)               # media na 2a metade da janela (apos o transitorio)
+            imed = {"I_imed": float(np.nanmean(Il[sel])), "I_imed_std": float(np.nanstd(Il[sel])),
+                    "I_imed_ini": float(Il[0]), "n_imed": n_l,
+                    "atraso_imed": float(tl[sel][0] - t[k + 1]), "janela_imed": float(t[k + 1 + n_l] - tl[sel][0]),
+                    "comp_imed": bool(np.any(r["compliance"][k + 1:k + 1 + n_l]))}
         if regime == "atraso" and auto_corrigir and np.isfinite(W):
             # media acumulada (o erro de quantizacao do carimbo se cancela na media)
             n_, m_ = self._n_longo.get(nplc, 0), self._off_longo.get(nplc, T0 + 0.001)
@@ -381,9 +397,11 @@ class Motor:
                 self._off_longo[nplc] = m_ + (obs - m_) / (n_ + 1)
         Ip = r["I"][1:k + 1]
         Iw = float(np.nanmean(Ip[len(Ip) // 2:])) if len(Ip) else float("nan")
-        return {"W_real": W, "W_cal": float(W_cal), "k": k, "regime": regime, "I_pulso": Iw,
-                "comp": bool(np.any(r["compliance"][1:k + 1])),
-                "t_ini": float(t[1] - sd), "t_fim": float(t[k + 1] - sd), "sour_del": sd, "aviso": aviso}
+        out = {"W_real": W, "W_cal": float(W_cal), "k": k, "regime": regime, "I_pulso": Iw,
+               "comp": bool(np.any(r["compliance"][1:k + 1])),
+               "t_ini": float(t[1] - sd), "t_fim": float(t[k + 1] - sd), "sour_del": sd, "aviso": aviso}
+        out.update(imed)
+        return out
 
     def trem_osciloscopio(self, V=1.0, largura=0.01, periodo=0.05, duracao=20.0, nplc=0.01, compliance=0.01):
         """
@@ -627,20 +645,37 @@ class Motor:
 
     # ---------------------------------------------------------------- pulso + leitura
     def _pulso_leitura(self, Vw, w, p, n, extra):
+        n_im = int(p.get("n_leitura_imediata", 0) or 0)
+        precisao = p.get("leitura_precisao", True) or not n_im
         P = self.pulso(Vw, w, p.get("base", 0.0), p.get("nplc_pulso", 0.01), p["compliance"],
-                       p.get("faixa_pulso"), p.get("auto_corrigir", True))
+                       p.get("faixa_pulso"), p.get("auto_corrigir", True), n_leitura=n_im, V_leitura=p["V_read"])
         if P["aviso"]:
             self.ctx.log("AVISO: " + P["aviso"], "warn")
-        L = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"],
-                     p.get("faixa_i", "AUTO"), int(p.get("n_amostras", 10)), bias=p.get("base", 0.0))
-        G = abs(L["I"] / p["V_read"]) if p["V_read"] else float("nan")
-        R = 1.0 / G if G > 0 else float("nan")
+        if n_im and "I_imed" not in P:
+            precisao = True                       # pulso longo: sem leitura imediata, faz a de precisao
         ln = dict(extra)
         ln.update({"n": n, "V_write_V": Vw, "w_nominal_ms": w * 1e3, "t_write_real_ms": P["W_real"] * 1e3,
-                   "w_calibrada_ms": P["W_cal"] * 1e3, "passos_pulso": P["k"],
-                   "I_write_A": P["I_pulso"], "atraso_leitura_ms": (L["t_ini"] - P["t_fim"]) * 1e3,
-                   "V_read_V": p["V_read"], "I_read_A": L["I"], "R_ohm": R, "G_S": G,
-                   "t_s": float(self.rel(P["t_ini"])), "compliance_flag": int(P["comp"] or L["comp"])})
+                   "w_calibrada_ms": P["W_cal"] * 1e3, "passos_pulso": P["k"], "I_write_A": P["I_pulso"]})
+        comp = P["comp"]
+        if n_im:
+            Gi = abs(P["I_imed"] / p["V_read"]) if p["V_read"] and "I_imed" in P else float("nan")
+            ln.update({"atraso_leitura_imediata_ms": P.get("atraso_imed", float("nan")) * 1e3,
+                       "janela_leitura_imediata_ms": P.get("janela_imed", float("nan")) * 1e3,
+                       "I_read_imediata_A": P.get("I_imed", float("nan")),
+                       "I_read_imediata_std_A": P.get("I_imed_std", float("nan")),
+                       "I_read_imediata_1o_passo_A": P.get("I_imed_ini", float("nan")),
+                       "R_imediata_ohm": 1.0 / Gi if Gi > 0 else float("nan")})
+            comp = comp or P.get("comp_imed", False)
+        if precisao:
+            L = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"],
+                         p.get("faixa_i", "AUTO"), int(p.get("n_amostras", 10)), bias=p.get("base", 0.0))
+            I, atraso, comp = L["I"], (L["t_ini"] - P["t_fim"]) * 1e3, comp or L["comp"]
+        else:                                     # so a leitura imediata
+            I, atraso = P["I_imed"], P["atraso_imed"] * 1e3
+        G = abs(I / p["V_read"]) if p["V_read"] else float("nan")
+        R = 1.0 / G if G > 0 else float("nan")
+        ln.update({"atraso_leitura_ms": atraso, "V_read_V": p["V_read"], "I_read_A": I, "R_ohm": R, "G_S": G,
+                   "t_s": float(self.rel(P["t_ini"])), "compliance_flag": int(comp)})
         self.ctx.ponto(ln)
         return ln, P
 
@@ -652,12 +687,16 @@ class Motor:
         wc = np.array([l.get("w_calibrada_ms", np.nan) for l in linhas], float)
         wn = np.array([l["w_nominal_ms"] for l in linhas], float)
         a = np.array([l["atraso_leitura_ms"] for l in linhas], float)
-        return {"largura_calibrada_mediana_ms": float(np.nanmedian(wc)),
-                "erro_largura_calibrada_max_ms": float(np.nanmax(np.abs(wc - wn))),
-                "largura_carimbo_media_ms": float(np.nanmean(w)),
-                "resolucao_carimbo_ms": self.RESOLUCAO_CARIMBO * 1e3,
-                "T0_ms": float(np.nanmin(wc / np.maximum(1, [l.get("passos_pulso", 1) for l in linhas]))) if len(wc) else float("nan"),
-                "atraso_leitura_mediano_ms": float(np.nanmedian(a))}
+        out = {"largura_calibrada_mediana_ms": float(np.nanmedian(wc)),
+               "erro_largura_calibrada_max_ms": float(np.nanmax(np.abs(wc - wn))),
+               "largura_carimbo_media_ms": float(np.nanmean(w)),
+               "resolucao_carimbo_ms": self.RESOLUCAO_CARIMBO * 1e3,
+               "T0_ms": float(np.nanmin(wc / np.maximum(1, [l.get("passos_pulso", 1) for l in linhas]))) if len(wc) else float("nan"),
+               "atraso_leitura_mediano_ms": float(np.nanmedian(a))}
+        ai = np.array([l.get("atraso_leitura_imediata_ms", np.nan) for l in linhas], float)
+        if np.any(np.isfinite(ai)):
+            out["atraso_leitura_imediata_mediano_ms"] = float(np.nanmedian(ai))
+        return out
 
     # ---------------------------------------------------------------- G10 pulsos
     def exp_pulsos(self, p):
@@ -730,7 +769,7 @@ class Motor:
                 meta = {k: p.get(k) for k in ("modo", "V_set", "V_reset", "w_set", "w_reset", "amplitudes",
                                              "larguras", "V_fixo", "w_fixo", "n_pulsos", "V_read", "t_read",
                                              "media_read", "nplc_read", "base", "nplc_pulso", "compliance",
-                                             "periodo", "reset_ref")}
+                                             "periodo", "reset_ref", "n_leitura_imediata", "leitura_precisao")}
                 self.ctx.arquivo(Arquivo(p["etapa"], p.get("param") or modo, _cols(linhas), linhas, meta,
                                          self._resumo_larguras([l for l in linhas if l["n"] > 0]), "pulsos"))
 

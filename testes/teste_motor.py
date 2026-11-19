@@ -263,6 +263,73 @@ r6 = m6._lista(laco, 0.0)
 checar(len(laco) == 401 and len(r6["I"]) == 401 and not k6.erros(), "laco -1 -> +1 -> -1 V, 401 pontos, em uma lista")
 m6.finalizar()
 
+print("== 10e. Limites da amostra (1.1.3) ==")
+k8, tr8 = conectar("resistor")
+m8, _ = motor(k8)
+k8.definir_limites(1.0, 0.01)
+m8.iniciar()
+k8.config_fonte_v(0.01, 0.01, 0.01, medir_v=False, autozero=False, faixa_v=1.0)
+antes = list(tr8.s["lista"]["VOLT"])
+try:
+    m8._lista([0.0, 2.0, 0.0], 0.0); recusou = False
+except ErroInstrumento as e:
+    recusou = "limite" in str(e)
+checar(recusou and tr8.s["lista"]["VOLT"] == antes, "lista com 2 V recusada pelo programa (limite 1 V), nada enviado")
+try:
+    k8.config_fonte_v(0.1, 0.01, 0.1, faixa_v=1.0); recusou = False
+except ErroInstrumento:
+    recusou = True
+checar(recusou, "compliance de 0,1 A recusado (limite 10 mA)")
+k8.config_fonte_v(0.01, 0.01, 0.01, medir_v=False, autozero=False, faixa_v=1.0)
+r8 = m8._lista([0.0, 1.0, -1.0, 0.0], 0.0)
+checar(len(r8["I"]) == 4 and tr8.s["vrang"] == 2.0 and tr8.s["swe_rang"] == "FIX",
+       f"lista de +-1 V aceita; faixa da fonte fixa em {tr8.s['vrang']:g} V ({tr8.s['swe_rang']})")
+k8.write(":SOUR:VOLT 3")                       # comando que escapasse do programa: o 2400 recusa
+checar(any("-221" in e for e in k8.erros()) and tr8.s["lev"]["VOLT"] != 3.0,
+       "nivel de 3 V acima da faixa fixa recusado pelo instrumento (-221)")
+bloq = []
+for c_ in (":SOUR:VOLT 5", ":VOLT 3", ":SOUR:LIST:VOLT 0,2", ":SOUR:VOLT:RANG 20", ":SENS:CURR:PROT 0.1"):
+    try:
+        k8.checar_comando(c_)
+    except ErroInstrumento:
+        bloq.append(c_)
+ok_ = []
+for c_ in (":SOUR:VOLT 0.5", ":SOUR:VOLT:RANG 2", ":SENS:CURR:PROT 0.005", ":SYST:AZER ON"):
+    try:
+        k8.checar_comando(c_); ok_.append(c_)
+    except ErroInstrumento:
+        pass
+checar(len(bloq) == 5 and len(ok_) == 4, f"console: {len(bloq)}/5 comandos perigosos bloqueados, {len(ok_)}/4 normais aceitos")
+m8.finalizar()
+k8.definir_limites(None, None)
+
+print("== 10f. Leitura imediata na lista do pulso (1.1.3) ==")
+pi_ = dict(modo="Alternado", V_set=1.0, V_reset=-1.0, w_set=0.01, w_reset=0.01, n_pulsos=6, V_read=0.5,
+           t_read=0.2, media_read=0.1, nplc_read=1, base=0.0, nplc_pulso=0.01, compliance=0.01, periodo=0,
+           reset_ref=None, etapa="TESTE-IMED", aleatorio=False, n_leitura_imediata=20, leitura_precisao=True)
+m8.exp_pulsos(pi_)
+a = [a for a, c in ARQS if a.etapa == "TESTE-IMED"][0]
+lp = [l for l in a.linhas if l["n"] > 0]
+Ri = np.array([l["R_imediata_ohm"] for l in lp]); Rp = np.array([l["R_ohm"] for l in lp])
+ai = np.array([l["atraso_leitura_imediata_ms"] for l in lp]); ap = np.array([l["atraso_leitura_ms"] for l in lp])
+checar(np.all(np.abs(Ri / 1e6 - 1) < 0.02) and np.all(np.abs(Rp / 1e6 - 1) < 0.02),
+       f"R imediata {Ri.mean()/1e6:.3f} MOhm e de precisao {Rp.mean()/1e6:.3f} MOhm (resistor de 1 MOhm)")
+checar(np.all(ai < 20) and np.all(ap > ai), f"atraso da leitura imediata {np.median(ai):.1f} ms x precisao {np.median(ap):.1f} ms")
+w_ = np.array([l["w_calibrada_ms"] for l in lp])
+checar(np.all(np.abs(w_ - 10) < 0.7), f"largura nao muda com a leitura imediata: {w_.min():.3f}-{w_.max():.3f} ms")
+pi_.update(leitura_precisao=False, etapa="TESTE-IMED2")
+m8.exp_pulsos(pi_)
+a = [a for a, c in ARQS if a.etapa == "TESTE-IMED2"][0]
+lp = [l for l in a.linhas if l["n"] > 0]
+checar(all(l["I_read_A"] == l["I_read_imediata_A"] for l in lp) and np.median([l["atraso_leitura_ms"] for l in lp]) < 20,
+       "so leitura imediata: I_read = leitura imediata")
+pi_.update(w_set=0.1, w_reset=0.1, n_pulsos=2, leitura_precisao=False, etapa="TESTE-IMED3")
+m8.exp_pulsos(pi_)
+a = [a for a, c in ARQS if a.etapa == "TESTE-IMED3"][0]
+lp = [l for l in a.linhas if l["n"] > 0]
+checar(all(np.isnan(l["I_read_imediata_A"]) and np.isfinite(l["I_read_A"]) for l in lp),
+       "pulso de 100 ms (regime de atraso): sem leitura imediata, faz a de precisao")
+
 print("== 11. Cabecalho de um arquivo ==")
 c = [c for a, c in ARQS if a.etapa == "G10-P1"][0]
 with open(c, encoding="utf-8") as f:
