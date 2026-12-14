@@ -7,6 +7,7 @@ Nomes de arquivo, pastas de destino e gravacao CSV no padrao da campanha
 Cabecalho com linhas '# chave: valor', separador ',', decimal '.', UTF-8.
 Nunca sobrescreve: se o nome ja existir, acrescenta _2, _3...
 """
+import csv
 import json
 import math
 import os
@@ -125,6 +126,43 @@ def escrever_csv(caminho, cabecalho, colunas, linhas):
         for ln in linhas:
             f.write(",".join(_fmt_val(ln.get(c)) for c in colunas) + "\n")
     return caminho
+
+
+# ============================================================ dose acumulada por pad
+COLS_DOSE = ["gravado_em", "pad", "guia_etapa", "arquivo", "dose_Q_C", "dose_E_J", "Q_acum_pad_C", "E_acum_pad_J"]
+
+
+def caminho_dose(raiz, amostra):
+    """Livro de dose da amostra: <raiz>/Open-IV_dose_<amostra>.csv (uma linha por arquivo gravado)."""
+    raiz = raiz or os.path.join(os.path.expanduser("~"), "Documents", "Open-IV_dados")
+    return os.path.join(raiz, f"Open-IV_dose_{limpar(amostra) or 'AMOSTRA'}.csv")
+
+
+def dose_acumulada(raiz, amostra, pad):
+    """Soma (Q em C, E em J) ja registrada para o pad no livro de dose."""
+    c = caminho_dose(raiz, amostra)
+    Q = E = 0.0
+    if os.path.exists(c):
+        with open(c, encoding="utf-8", newline="") as f:
+            for ln in csv.DictReader(f):
+                if (ln.get("pad") or "") == (pad or ""):
+                    try:
+                        Q += float(ln.get("dose_Q_C") or 0); E += float(ln.get("dose_E_J") or 0)
+                    except ValueError:
+                        pass
+    return Q, E
+
+
+def registrar_dose(raiz, amostra, linha):
+    c = caminho_dose(raiz, amostra)
+    os.makedirs(os.path.dirname(c), exist_ok=True)
+    novo = not os.path.exists(c)
+    with open(c, "a", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLS_DOSE, extrasaction="ignore")
+        if novo:
+            w.writeheader()
+        w.writerow({k: (_fmt_val(v) if isinstance(v, float) else v) for k, v in linha.items()})
+    return c
 
 
 # ============================================================ configuracao persistente

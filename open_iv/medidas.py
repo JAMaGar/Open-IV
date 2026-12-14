@@ -12,6 +12,7 @@ Cada experimento entrega objetos Arquivo (colunas + linhas + metadados + resumo)
 ao contexto, que os grava.
 """
 import math
+import re
 import random
 import threading
 import time
@@ -50,6 +51,7 @@ class Contexto:
         self._ponto = ao_ponto
         self._arq = ao_arquivo
         self._parcial = ao_parcial
+        self.motor = None             # o Motor se registra aqui (contabilidade de dose)
         self.evento_pendente = ""
         self._t_parcial = 0.0
         # estimativas de tempo lidas pela interface (atribuicoes simples, seguras entre threads)
@@ -96,6 +98,8 @@ class Contexto:
             self._ponto(d)
 
     def arquivo(self, arq):
+        if self.motor is not None:
+            self.motor._anexar_dose(arq)
         if self._arq:
             self._arq(arq)
 
@@ -141,6 +145,43 @@ def parse_lista(txt, tipo=float):
     return [tipo(float(x)) if tipo is int else tipo(x) for x in itens if x]
 
 
+def parse_ref(txt):
+    """
+    Referencia/preparo antes de cada serie:
+      '0, -5, 0'      -> varredura (lista de vertices)
+      'P -3.5 50 10'  -> trem de pulsos: V, largura (ms), numero  (separadores: espaco, ':' ou ';')
+      ''              -> None
+    """
+    txt = (txt or "").strip()
+    if not txt:
+        return None
+    if txt[0] in "Pp":
+        partes = [x for x in re.split(r"[\s:;]+", txt[1:].strip()) if x]
+        if len(partes) != 3:
+            raise ValueError("Trem de pulsos: use 'P <V> <largura_ms> <n>' (ex.: P -3.5 50 10).")
+        V, w_ms, n = (float(x.replace(",", ".")) for x in partes)
+        if w_ms <= 0 or n < 1:
+            raise ValueError("Trem de pulsos: largura > 0 e n >= 1.")
+        return {"tipo": "pulsos", "V": V, "w": w_ms / 1e3, "n": int(n)}
+    v = parse_lista(txt)
+    if len(v) < 2:
+        raise ValueError("Varredura de referencia: informe ao menos dois vertices (ex.: 0, -5, 0).")
+    return v
+
+
+def txt_ref(spec):
+    """Forma textual (re-lida por parse_ref) de uma referencia, para o cabecalho."""
+    if not spec:
+        return ""
+    if isinstance(spec, dict):
+        return f"P {spec['V']:g} {spec['w'] * 1e3:g} {int(spec['n'])}"
+    return ", ".join(f"{float(x):g}" for x in spec)
+
+
+def _meta_txt(d):
+    return {k: (txt_ref(v) if k in ("reset_ref",) else v) for k, v in d.items()}
+
+
 def tempos_log(t_max, por_decada=(1, 2, 5), t_min=1.0):
     out = []
     d = 10 ** math.floor(math.log10(t_min))
@@ -163,6 +204,9 @@ class Motor:
         self._base = 0.0          # tempo acumulado antes do ultimo :SYST:TIME:RES
         self.reset_timer_s = 50.0 # zera o relogio do 2400 a cada ~50 s
         self._off_longo = {}      # offset do regime 'atraso' (pulsos longos), por NPLC
+        self.dose_pend = [0.0, 0.0]   # carga (C) e energia (J) desde o ultimo arquivo gravado
+        self.dose_med = [0.0, 0.0]    # desde o inicio da medida (iniciar)
+        ctx.motor = self
         self._n_longo = {}
 
     # ---------------------------------------------------------------- relogios
@@ -212,7 +256,68 @@ class Motor:
         self._atualizar_offset(r)
         if self._t0 is None:
             self._t0 = float(r["t"][0])
+        self._somar_dose(valores, r)
         return r
+
+    # ---------------------------------------------------------------- dose (carga e energia)
+    def _somar_dose(self, valores, r, dt_unico=None):
+        """
+        Soma |I|.dt e |V.I|.dt dos passos executados. O nivel k fica aplicado entre a medida
+        k-1 e a medida k, entao dt_k = t_k - t_(k-1); o 1o passo usa a mediana dos dt.
+        """
+        try:
+            t = np.asarray(r["t"], float)
+            I = np.nan_to_num(np.abs(np.asarray(r["I"], float)))
+            V = np.abs(np.asarray(valores, float))[:len(I)]
+            if len(t) == 0:
+                return
+            if len(t) > 1:
+                dt = np.diff(t)
+                dt = np.concatenate([[float(np.median(dt))], dt])
+            else:
+                dt = np.array([float(dt_unico or 0.0)])
+            dt = np.clip(dt, 0.0, None)
+            q, e = float(np.sum(I * dt)), float(np.sum(V * I * dt))
+            for acc in (self.dose_pend, self.dose_med):
+                acc[0] += q; acc[1] += e
+        except Exception:
+            pass
+
+    def _anexar_dose(self, arq):
+        """Chamado pelo Contexto antes de gravar: dose deste arquivo e da medida inteira."""
+        res = arq.resumo if arq.resumo is not None else {}
+        if "dose_Q_C" not in res:
+            res["dose_Q_C"], res["dose_E_J"] = float(self.dose_pend[0]), float(self.dose_pend[1])
+            self.dose_pend = [0.0, 0.0]
+        res["dose_Q_medida_C"], res["dose_E_medida_J"] = float(self.dose_med[0]), float(self.dose_med[1])
+        arq.resumo = res
+
+    @staticmethod
+    def _dose_de(t, V, I):
+        t = np.asarray(t, float); I = np.nan_to_num(np.abs(np.asarray(I, float))); V = np.abs(np.asarray(V, float))
+        if len(t) < 2:
+            return 0.0, 0.0
+        dt = np.diff(t); dt = np.clip(np.concatenate([[float(np.median(dt))], dt]), 0.0, None)
+        return float(np.sum(I * dt)), float(np.sum(V * I * dt))
+
+    # ---------------------------------------------------------------- referencia / preparo
+    def referencia(self, spec, p):
+        """Executa a referencia antes de uma serie: varredura (lista) ou trem de pulsos (dict)."""
+        if not spec:
+            return
+        if isinstance(spec, dict):
+            for _ in range(int(spec["n"])):
+                self.pulso(spec["V"], spec["w"], p.get("base", 0.0), p.get("nplc_pulso", 0.01), p["compliance"])
+        else:
+            self.varrer(spec, p.get("passo_ref", 0.1), p.get("atraso_ref", 0.1), p.get("nplc_ref", 1),
+                        p["compliance"], "AUTO", True, "hw", 1)
+
+    def est_referencia(self, spec, p):
+        if not spec:
+            return 0.0
+        if isinstance(spec, dict):
+            return int(spec["n"]) * self.est_pulso(spec["w"])
+        return self.est_varredura(spec, p.get("passo_ref", 0.1), p.get("atraso_ref", 0.1), p.get("nplc_ref", 1))
 
     def rel(self, t):
         return np.asarray(t, dtype=float) - (self._t0 or 0.0)
@@ -221,6 +326,8 @@ class Motor:
         self._t0 = None
         self._off = None
         self._base = 0.0
+        self.dose_pend = [0.0, 0.0]
+        self.dose_med = [0.0, 0.0]
         self.k.T0 = {}            # T0 e recalibrado no 1o pulso de cada medida
         self.k.inicio_medida()
 
@@ -291,6 +398,7 @@ class Motor:
                     if self._t0 is None:
                         self._t0 = float(r["t"][0])
                     guardar(r, [j + 1], [int(s)], [float(v)])
+                    self._somar_dose([float(v)], r, atraso + self.k.tempo_medida(nplc, self.k._az, self.k._nfunc))
                     c += 1
                     if c % 5 == 0:
                         self.ctx.progresso(c / total, f"{c}/{total}")
@@ -517,6 +625,7 @@ class Motor:
                     linhas = self._linhas_iv(d, m)
                     rs = an.resumo_laco(d["Vmed"][m], d["I"][m], d["t"][m], d["comp"][m],
                                         V_ba=p.get("V_ba", (0.5, 1, 2, 3, 4, -1)))
+                    rs["dose_Q_C"], rs["dose_E_J"] = self._dose_de(d["t"][m], d["Vset"][m], d["I"][m])
                     rot = f"{p.get('rotulo', 'L')}{L}"
                     if serie:
                         par = f"R{tag_num(atr)}_{rot}"
@@ -532,6 +641,7 @@ class Motor:
                                              "compliance_flag", "laco", "segmento"], linhas, meta, rs, "iv"))
                     self.ctx.log("  " + "; ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}"
                                                   for k, v in rs.items()))
+                self.dose_pend = [0.0, 0.0]      # ja distribuida laco a laco
         finally:
             self.finalizar()
 
@@ -721,16 +831,25 @@ class Motor:
             if p.get("aleatorio"):
                 random.shuffle(amps)
             series = [(tag_v(a), [(a, p["w_fixo"])] * n_p) for a in amps]
-        else:  # Larguras
+        elif modo == "Larguras":
             ws = list(p["larguras"])
             if p.get("aleatorio"):
                 random.shuffle(ws)
             series = [(f"w{tag_num(w * 1e3)}ms", [(p["V_fixo"], w)] * n_p) for w in ws]
+        else:  # Matriz RESET (G10-P5): para cada (V_reset, largura): preparo SET -> n pulsos de RESET
+            combos = [(a, w) for a in p["amplitudes"] for w in p["larguras"]] * max(1, int(p.get("repeticoes", 1)))
+            if p.get("aleatorio"):
+                random.shuffle(combos)
+            prep = [(p["V_set"], p["w_set"])] * max(0, int(p.get("n_prep", 5)))
+            cont, series = {}, []
+            for a, w in combos:
+                cont[(a, w)] = cont.get((a, w), 0) + 1
+                series.append((f"{tag_v(a)}_w{tag_num(w * 1e3)}ms_r{cont[(a, w)]}", prep + [(a, w)] * n_p))
+        n_prep = max(0, int(p.get("n_prep", 5))) if modo == "Matriz RESET" else 0
         linhas = []
         tot = sum(len(s[1]) for s in series)
         n = 0
-        t_ref = self.est_varredura(p["reset_ref"], p.get("passo_ref", 0.1), p.get("atraso_ref", 0.1),
-                                   p.get("nplc_ref", 1)) if p.get("reset_ref") else 0.0
+        t_ref = self.est_referencia(p.get("reset_ref"), p)
         self.ctx.total(sum(t_ref + self.est_leitura(p["t_read"]) +
                            sum(max(self.est_pulso(w) + self.est_leitura(p["t_read"]), p.get("periodo", 0))
                                for _, w in seq) for _, seq in series))
@@ -738,9 +857,8 @@ class Motor:
         try:
             for nome, seq in series:
                 if p.get("reset_ref"):
-                    self.ctx.log(f"Serie {nome}: RESET de referencia {p['reset_ref']}")
-                    self.varrer(p["reset_ref"], p.get("passo_ref", 0.1), p.get("atraso_ref", 0.1),
-                                p.get("nplc_ref", 1), p["compliance"], "AUTO", True, "hw", 1)
+                    self.ctx.log(f"Serie {nome}: referencia {txt_ref(p['reset_ref'])}")
+                    self.referencia(p["reset_ref"], p)
                 if p.get("leitura_inicial", True):
                     L = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"])
                     ln = {"serie": nome, "n": 0, "V_write_V": 0.0, "w_nominal_ms": 0.0, "t_write_real_ms": 0.0,
@@ -750,11 +868,15 @@ class Motor:
                           "compliance_flag": int(L["comp"])}
                     linhas.append(ln); self.ctx.ponto(ln)
                 t_ult = None
-                for (Vw, w) in seq:
+                for j_seq, (Vw, w) in enumerate(seq):
                     if p.get("periodo", 0) > 0 and t_ult is not None:
                         self.ctx.esperar_ate(self.inst_para_pc(t_ult + p["periodo"]) - 0.02)
                     n += 1
-                    ln, P = self._pulso_leitura(Vw, w, p, n, {"serie": nome})
+                    extra = {"serie": nome}
+                    if modo == "Matriz RESET":
+                        extra["fase"] = "SET_prep" if j_seq < n_prep else "RESET"
+                        extra["k_fase"] = j_seq + 1 if j_seq < n_prep else j_seq - n_prep + 1
+                    ln, P = self._pulso_leitura(Vw, w, p, n, extra)
                     t_ult = P["t_ini"]
                     linhas.append(ln)
                     self.ctx.progresso(n / tot, f"pulso {n}/{tot}")
@@ -769,7 +891,9 @@ class Motor:
                 meta = {k: p.get(k) for k in ("modo", "V_set", "V_reset", "w_set", "w_reset", "amplitudes",
                                              "larguras", "V_fixo", "w_fixo", "n_pulsos", "V_read", "t_read",
                                              "media_read", "nplc_read", "base", "nplc_pulso", "compliance",
-                                             "periodo", "reset_ref", "n_leitura_imediata", "leitura_precisao")}
+                                             "periodo", "reset_ref", "n_leitura_imediata", "leitura_precisao",
+                                             "n_prep", "repeticoes")}
+                meta = _meta_txt(meta)
                 self.ctx.arquivo(Arquivo(p["etapa"], p.get("param") or modo, _cols(linhas), linhas, meta,
                                          self._resumo_larguras([l for l in linhas if l["n"] > 0]), "pulsos"))
 
@@ -780,7 +904,7 @@ class Motor:
         if p["modo"] == "LTP/LTD":
             self.ctx.total(int(p["ciclos"]) * (int(p["n_pot"]) + int(p["n_dep"])) * tp)
         else:
-            tr = self.est_varredura(p["reset_ref"], 0.1, 0.1, 1) if p.get("reset_ref") else 0.0
+            tr = self.est_referencia(p.get("reset_ref"), p)
             self.ctx.total(int(p["reps"]) * sum(tr + self.est_leitura(p["t_read"]) + max(dt, tp) + tp for dt in p["dts"]))
         self.iniciar()
         try:
@@ -807,7 +931,7 @@ class Motor:
                     for dt in ordem:
                         n += 1
                         if p.get("reset_ref"):
-                            self.varrer(p["reset_ref"], 0.1, 0.1, 1, p["compliance"], "AUTO", True, "hw", 1)
+                            self.referencia(p["reset_ref"], p)
                         L0 = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"])
                         ln1, P1 = self._pulso_leitura(p["V"], p["w"], p, 1, {"rep": rep, "dt_nominal_s": dt})
                         alvo = P1["t_ini"] + dt
@@ -826,7 +950,7 @@ class Motor:
                         self.ctx.progresso(n / tot, f"par {n}/{tot}")
         finally:
             self.finalizar()
-            meta = {k: v for k, v in p.items() if k not in ("etapa", "param")}
+            meta = _meta_txt({k: v for k, v in p.items() if k not in ("etapa", "param")})
             if linhas:
                 resumo = self._resumo_larguras(linhas)
                 if p["modo"] == "LTP/LTD":
@@ -852,7 +976,29 @@ class Motor:
                   self.est_varredura(p["v_reset"], p["passo"], p["atraso"], p["nplc"]))
         else:
             tc = 2 * self.est_pulso(p["w"])
-        self.ctx.total(N * (tc + 2 * self.est_leitura(p["t_read"])))
+        fp_k = int(p.get("fp_cada", 0) or 0)
+        fp_n = int(p.get("fp_n", 3))
+        t_fp = fp_n * 2 * (self.est_pulso(p.get("fp_w", 0.05)) + self.est_leitura(p.get("fp_t_read", 1.0)))
+        n_fp = (1 + N // fp_k) if fp_k > 0 else 0
+        self.ctx.total(N * (tc + 2 * self.est_leitura(p["t_read"])) + n_fp * t_fp)
+        fps = []
+
+        def fazer_fp(c):
+            """Impressao digital por pulsos (F-P): fp_n x [SET -> leitura; RESET -> leitura]."""
+            for j in range(1, fp_n + 1):
+                for est, Vw in (("LRS", p.get("fp_Vset", 7.0)), ("HRS", p.get("fp_Vreset", -3.5))):
+                    P = self.pulso(Vw, p.get("fp_w", 0.05), 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
+                    L = self.ler(p["V_read"], p.get("fp_t_read", 1.0), p.get("fp_media", 0.5), p["nplc_read"], p["compliance"])
+                    fps.append({"ciclo": c, "k": j, "estado": est, "V_write_V": Vw, "w_calibrada_ms": P["W_cal"] * 1e3,
+                                "I_write_A": P["I_pulso"], "V_read_V": p["V_read"], "I_read_A": L["I"],
+                                "t_s": float(self.rel(L["t_ini"])), "Q_medida_C": self.dose_med[0],
+                                "E_medida_J": self.dose_med[1], "compliance_flag": int(L["comp"])})
+            ult = [f["I_read_A"] for f in fps if f["ciclo"] == c]
+            if len(ult) >= 2:
+                lrs = np.nanmean([f["I_read_A"] for f in fps if f["ciclo"] == c and f["estado"] == "LRS"])
+                hrs = np.nanmean([f["I_read_A"] for f in fps if f["ciclo"] == c and f["estado"] == "HRS"])
+                self.ctx.log(f"F-P no ciclo {c}: I_LRS={lrs:.3e} A, I_HRS={hrs:.3e} A, janela={abs(lrs/hrs) if hrs else float('nan'):.2f}", "rx")
+
         self.iniciar()
 
         def fechar_bloco(final=False):
@@ -865,10 +1011,15 @@ class Motor:
             self.ctx.arquivo(Arquivo(p["etapa"], f"B{nb}", _cols(linhas), linhas, meta, res, "ciclos"))
             if curvas:
                 self.ctx.arquivo(Arquivo(p["etapa"], f"B{nb}-curvas", _cols(curvas), curvas, meta, {}, "iv"))
+            if fps:
+                self.ctx.arquivo(Arquivo(p["etapa"], f"B{nb}-FP", _cols(fps), list(fps), meta, {}, "pulsos"))
+                fps.clear()
             linhas, curvas = [], []
             nb += 1
 
         try:
+            if fp_k > 0:
+                fazer_fp(0)
             for c in range(1, N + 1):
                 ln = {"ciclo": c}
                 if p["modo"] == "DC":
@@ -897,6 +1048,7 @@ class Motor:
                 ln["I_LRS_read_A"] = LS["I"]; ln["I_HRS_read_A"] = LR["I"]
                 ln["razao"] = abs(LS["I"] / LR["I"]) if LR["I"] else float("nan")
                 ln["compliance_flag"] = int(LS["comp"] or LR["comp"])
+                ln["Q_medida_C"], ln["E_medida_J"] = self.dose_med[0], self.dose_med[1]
                 linhas.append(ln)
                 self.ctx.ponto(ln)
                 self.ctx.progresso(c / N, f"ciclo {c}/{N}")
@@ -906,6 +1058,8 @@ class Motor:
                 if p.get("parar_ruptura", True) and max(abs(LS["I"]), abs(LR["I"])) > 0.9 * p["compliance"]:
                     self.ctx.log(f"Parada automatica: leitura > 0,9 x compliance no ciclo {c} (ruptura?)", "warn")
                     break
+                if fp_k > 0 and c % fp_k == 0:
+                    fazer_fp(c)
                 if c % bloco == 0:
                     fechar_bloco()
         finally:

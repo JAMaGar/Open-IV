@@ -1,4 +1,4 @@
-# Open-IV 1.1.3
+# Open-IV 1.2.0
 
 Programa de controle do **Keithley 2400 SourceMeter** (RS-232) para:
 
@@ -64,7 +64,7 @@ T_ponto = atraso de fonte (:SOUR:DEL) + medida (NPLC/60 s; x3 com autozero; x2 s
 
 | Aba | Funções | Guias (predefinições) |
 |---|---|---|
-| I-V e Laços | vértices arbitrários (`0,1,0`, `-5,10,-5`, `0,10,0,-5,0`), N laços seguidos, série de atrasos sorteada; B/A em várias tensões, RR, V_set, V_reset, taxa real, fechamento do laço | G04-E1/E2/E3, G06, G07-T1/T2/T6, G15, G16-L2/L3 |
+| I-V e Laços | vértices arbitrários (`0,1,0`, `-5,10,-5`, `0,10,0,-5,0`), N laços seguidos, série de atrasos sorteada; B/A em várias tensões, RR, V_set, V_reset, taxa real, fechamento do laço | G04-E1/EF/E2/E3, G06, G07-T1/T2/T6, G15, G16-L2/L3 |
 | Leitura e Multinível | leitura DC (t_on, média do último trecho); séries M1 V_máx, M2 compliance, M3 V_reset com ordem sorteada | G05-M1/M2/M3 |
 | Pulsos | SET, RESET, alternado, série de amplitudes, série de larguras; preparo (RESET de referência) por série; leitura após cada pulso | G10-P1/P2/P4 |
 | Sinapse | LTP/LTD (N pulsos + / N pulsos −, ciclos), PPF com dt real | G11-S1/S2/S3 |
@@ -177,7 +177,40 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.1.3 (19/11/2026)
+## 7. Mudanças da versão 1.2.0 (03/12/2026)
+
+Motivação: na PS551-0h a janela de memória cai com o número de ciclos. Um laço DC −5 → +10 → −5 V injeta ~350× mais carga que um par de pulsos de 50 ms. A 1.2.0 contabiliza a carga e a energia aplicadas a cada pad e permite trabalhar só com pulsos depois da formação.
+
+### Dose (carga e energia) em cada arquivo e livro de dose por pad
+- O motor soma Q = Σ|I|·Δt e E = Σ|V·I|·Δt de todos os passos executados no 2400: varreduras, pulsos e leituras. Cada nível conta entre a medida anterior e a sua.
+- Cada arquivo ganha no cabeçalho:
+  - `resumo_dose_Q_C` e `resumo_dose_E_J`: dose deste arquivo. Nos laços, é calculada laço a laço.
+  - `resumo_dose_Q_medida_C` e `resumo_dose_E_medida_J`: dose da medida inteira até este arquivo.
+  - `dose_acum_pad_Q_C` e `dose_acum_pad_E_J`: dose acumulada no pad, incluindo este arquivo.
+- **Livro de dose:** `<raiz>/Open-IV_dose_<amostra>.csv`, com uma linha por arquivo gravado (pad, guia-etapa, arquivo, Q, E e os acumulados). O acumulado do pad soma só o que foi gravado pela 1.2.0 ou mais nova; medidas anteriores entram somadas à parte, na análise.
+- Na aba Ciclos, cada ciclo grava `Q_medida_C` e `E_medida_J`, para analisar a janela em função da dose.
+
+### Referência por trem de pulsos (abas Pulsos e Sinapse)
+- O campo de referência aceita vértices de varredura (`0, -5, 0`) ou um trem de pulsos `P <V> <largura_ms> <n>`. Exemplo: `P -3.5 50 10` = 10 pulsos de −3,5 V com 50 ms.
+- Os presets G10-P1, G10-P2 e G11-S3 passam a usar trens de pulsos (`P -3.5 50 10` antes das séries de SET; `P 7 50 10` antes das de RESET).
+
+### Modo "Matriz RESET" (G10-P5, aba Pulsos)
+- Para cada combinação V_reset (Amplitudes) × largura (Larguras), em ordem sorteada e com N repetições: `n_prep` pulsos de SET (V e largura de SET) e depois "Pulsos por série" pulsos de RESET. Há leitura depois de cada pulso.
+- As colunas `fase` (SET_prep/RESET) e `k_fase` dão a eficiência de apagamento e a saturação. Preset: `G10-P5 mapa do RESET (V x largura, 2 rep.)`.
+
+### Impressão digital por pulsos (F-P)
+- **Preset na aba Pulsos:** `G10-FP impressao digital (3x +7/-3,5 V, 50 ms)`. Faz uma leitura inicial e depois 3 × [SET → leitura; RESET → leitura], com leituras de 1 s.
+- **Na aba Ciclos:** "F-P a cada (ciclos)" faz a F-P no início e a cada N ciclos e grava `<B>-FP`. Presets `[E1]`, `[E2]` e `[E3]`.
+
+### Outros presets novos
+- **I-V:** `Etapa 0 / recuperacao: 1 laco (Lrec)`.
+- **Retenção:** `[T1]`/`[T2]`, com escrita por 10 pulsos de 50 ms (LRS +7 V; HRS −3,5 V) e perturbação de leitura.
+- **I(t)/V_oc:** G17 `VOC/ISC` com preparo por 10 pulsos (`[P] ...`).
+
+### Testes
+`python testes/teste_1_2.py` verifica a leitura do campo de referência, a dose por laço contra a integral dos dados, a Matriz RESET, a F-P nos ciclos e o livro de dose. `python testes/teste_motor.py` continua passando.
+
+## 7a. Mudanças da versão 1.1.3 (19/11/2026)
 
 ### Leitura imediata após o pulso (abas Pulsos e Sinapse)
 
@@ -219,7 +252,7 @@ O 2400 recusa `:FORM:DATA SREAL` e `REAL,32` pela RS-232 (erro 701). O formato b
 - **Novos grupos:** 10e (limites) e 10f (leitura imediata) em `testes/teste_motor.py`.
 - **Teste no aparelho:** novos testes `limites` e `imediata` em `testes/teste_serial_2400.py`.
 
-## 7a. Mudanças da versão 1.1.2 (19/11/2026)
+## 7b. Mudanças da versão 1.1.2 (19/11/2026)
 
 Validado no 2400 real com um resistor de 100 kΩ, sem nenhum erro na fila: 100 listas de 200 pontos e 20 de 2500; T0 medido 10× (0,633 a 0,638 ms); laço de 401 pontos; 5 min de pulsos alternados. No osciloscópio, o trem de 10 ms / 50 ms saiu com os valores nominais, e o pulso de 1 ms (2 × T0) deu 1,28 ms.
 
@@ -233,7 +266,7 @@ Validado no 2400 real com um resistor de 100 kΩ, sem nenhum erro na fila: 100 l
 - **Simulador:** modela o buffer de entrada e reproduz o `-363` quando o `*OPC?` está desligado. Novos testes em `testes/teste_motor.py` (seções 10c e 10d).
 - **`testes/teste_serial_2400.py`:** testes no instrumento real (envio de listas, aceitação e pulsos alternados), com os limites de segurança embutidos.
 
-## 7b. Mudanças da versão 1.1.1 (19/11/2026)
+## 7c. Mudanças da versão 1.1.1 (19/11/2026)
 
 Teste no 2400 real (SN 0978216) em 19/11/2026:
 
@@ -249,7 +282,7 @@ Correções:
 - **Osciloscópio:** novo trem contínuo de pulsos (aba Instrumento).
 - **Simulador:** agora rejeita comandos com mais de 100 valores, como o 2400.
 
-## 7c. Mudanças da versão 1.1 (12/11/2026)
+## 7d. Mudanças da versão 1.1 (12/11/2026)
 
 - **Pulsos:** passaram a ser k passos sem atraso (largura = k × T0, com T0 recalibrado a cada medida no nível de base). A correção pulso a pulso foi removida; a nova coluna `w_calibrada_ms` traz a largura usada na análise.
 - **Instrumento:** novo diagnóstico do atraso de fonte e teste de larguras com média dos carimbos.

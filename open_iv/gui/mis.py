@@ -2,6 +2,7 @@
 import numpy as np
 
 from .base import AbaMedida, Campo, Opcao, Marca, secao, nota, C, PALETA, log_y
+from ..medidas import parse_ref
 
 FAIXAS_I = ["AUTO", "1e-6", "1e-5", "1e-4", "1e-3", "1e-2", "1e-1", "1"]
 MODOS_T = ["Instrumento (lista)", "Ponto a ponto (ao vivo)"]
@@ -75,16 +76,25 @@ class AbaIV(AbaMedida):
     ETAPA = "G04-E2"
     VISTAS = ["log|I| x V", "I x V", "R x V"]
     PRESETS = {
-        "G04-E1 pad virgem 0>+1>0 V": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, n_lacos=1, etapa="G04-E1", param="p1V", atrasos=""),
-        "G04-E1 pad virgem 0>-1>0 V": dict(vertices="0, -1, 0", passo=0.1, atraso=0.1, n_lacos=1, etapa="G04-E1", param="m1V", atrasos=""),
-        "G04-E2 PS551-0h  -5>+10>-5 V (3 lacos)": dict(vertices="-5, 10, -5", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=3, etapa="G04-E2", param="", atrasos=""),
-        "G04-E2 PS550-0h  -10>+10>-10 V, 50 mA": dict(vertices="-10, 10, -10", passo=0.1, atraso=0.1, compliance=0.05, n_lacos=3, etapa="G04-E2", param="", atrasos=""),
-        "G04-E2 10 h  -5>+5>-5 V, 50 mA": dict(vertices="-5, 5, -5", passo=0.1, atraso=0.1, compliance=0.05, n_lacos=3, etapa="G04-E2", param="", atrasos=""),
-        "G04-E3 RESET 0>-5>0 V": dict(vertices="0, -5, 0", passo=0.1, atraso=0.1, n_lacos=1, etapa="G04-E3", param="RESET", atrasos=""),
-        "G04-E3 leitura lenta 0>+3>0 V (0,05 V)": dict(vertices="0, 3, 0", passo=0.05, atraso=0.1, n_lacos=1, etapa="G04-E3", param="HRS1", atrasos=""),
-        "G04-E3 leitura lenta 0>-1>0 V (0,05 V)": dict(vertices="0, -1, 0", passo=0.05, atraso=0.1, n_lacos=1, etapa="G04-E3", param="HRSneg", atrasos=""),
-        "G04-E3 SET 0>+10>0 V": dict(vertices="0, 10, 0", passo=0.1, atraso=0.1, n_lacos=1, etapa="G04-E3", param="SET", atrasos=""),
-        "G06 taxa: 5 atrasos sorteados x 2 lacos": dict(vertices="-5, 10, -5", passo=0.1, n_lacos=2, etapa="G06", param="", atrasos="0.01, 0.03, 0.1, 0.3, 1", aleatorio=True),
+        "G04-E1 pad virgem 0>+1>0 V (p1V)": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E1", param="p1V", atrasos=""),
+        "G04-E1 pad virgem 0>-1>0 V (m1V)": dict(vertices="0, -1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E1", param="m1V", atrasos=""),
+        "G04-E1 repeticao 0>+1>0 V (p1V_rep)": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E1", param="p1V_rep", atrasos=""),
+        "G04-EF formacao SET 0>+10>0 V (FSET)": dict(vertices="0, 10, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-EF", param="FSET", atrasos=""),
+        "G04-EF formacao RESET 0>-5>0 V (FRESET)": dict(vertices="0, -5, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-EF", param="FRESET", atrasos=""),
+        "G04-E2 PS551-0h  -5>+10>-5 V (5 lacos)": dict(vertices="-5, 10, -5", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=5, rotulo="L", etapa="G04-E2", param="", atrasos=""),
+        "Etapa 0 / recuperacao: 1 laco -5>+10>-5 V (Lrec)": dict(vertices="-5, 10, -5", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, rotulo="L", etapa="G04-E2", param="Lrec", atrasos=""),
+        "G04-E2 PS550-0h  -10>+10>-10 V, 50 mA": dict(rotulo="L", vertices="-10, 10, -10", passo=0.1, atraso=0.1, compliance=0.05, n_lacos=3, etapa="G04-E2", param="", atrasos=""),
+        "G04-E2 10 h  -5>+5>-5 V, 50 mA": dict(rotulo="L", vertices="-5, 5, -5", passo=0.1, atraso=0.1, compliance=0.05, n_lacos=3, etapa="G04-E2", param="", atrasos=""),
+        "G04-E3 RESET 0>-5>0 V": dict(vertices="0, -5, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="RESET", atrasos=""),
+        "G04-E3 leitura HRS 0>+3>0 V (HRS1)": dict(vertices="0, 3, 0", passo=0.05, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="HRS1", atrasos=""),
+        "G04-E3 leitura HRS 0>+3>0 V (HRS2)": dict(vertices="0, 3, 0", passo=0.05, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="HRS2", atrasos=""),
+        "G04-E3 leitura HRS 0>-1>0 V (HRSneg)": dict(vertices="0, -1, 0", passo=0.05, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="HRSneg", atrasos=""),
+        "G04-E3 SET 0>+10>0 V": dict(vertices="0, 10, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="SET", atrasos=""),
+        "G04-E3 leitura LRS 0>+3>0 V (LRS1)": dict(vertices="0, 3, 0", passo=0.05, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="LRS1", atrasos=""),
+        "G04-E3 leitura LRS 0>+3>0 V (LRS2)": dict(vertices="0, 3, 0", passo=0.05, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="LRS2", atrasos=""),
+        "G04-E3 leitura LRS 0>-1>0 V (LRSneg)": dict(vertices="0, -1, 0", passo=0.05, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="G04-E3", param="LRSneg", atrasos=""),
+        "G06 taxa: 5 atrasos sorteados x 2 lacos": dict(vertices="-5, 10, -5", passo=0.1, n_lacos=2, rotulo="L", etapa="G06", param="", atrasos="0.01, 0.03, 0.1, 0.3, 1", aleatorio=True),
+        "G06 repeticao final 0,1 s (Lfim)": dict(vertices="-5, 10, -5", passo=0.1, atraso=0.1, n_lacos=2, rotulo="Lfim", etapa="G06", param="", atrasos="0.1", aleatorio=False),
         "G06 PS550-0h: +10>+20>+10 V": dict(vertices="10, 20, 10", passo=0.1, n_lacos=2, compliance=0.05, etapa="G06", param="", atrasos="0.03, 0.1, 0.3", aleatorio=True),
         "G07-T1 formacao 0>+25>0 V, 50 mA": dict(vertices="0, 25, 0", passo=0.1, atraso=0.1, compliance=0.05, n_lacos=1, etapa="G07-T1", param="", atrasos=""),
         "G07-T2 limiar +10>+20>+10 V (5 lacos)": dict(vertices="10, 20, 10", passo=0.1, atraso=0.1, compliance=0.05, n_lacos=5, etapa="G07-T2", param="", atrasos=""),
@@ -256,12 +266,14 @@ class AbaPulsos(AbaMedida):
     NOME = "Pulsos"
     ETAPA = "G10-P1"
     VISTAS = ["I_leitura", "R", "Largura real"]
-    MODOS = ["SET", "RESET", "Alternado", "Amplitudes", "Larguras"]
+    MODOS = ["SET", "RESET", "Alternado", "Amplitudes", "Larguras", "Matriz RESET"]
     PRESETS = {
-        "G10-P1 SET +4..+9 V (10 pulsos cada)": dict(modo="Amplitudes", amplitudes="4, 5, 6, 7, 8, 9", w_fixo=50, n_pulsos=10, aleatorio=True, reset_ref="0, -5, 0", V_read=1, etapa="G10-P1", param="SET"),
-        "G10-P1 RESET -1..-5 V (partindo de LRS)": dict(modo="Amplitudes", amplitudes="-1, -2, -3, -4, -5", w_fixo=50, n_pulsos=10, aleatorio=True, reset_ref="0, 10, 0", V_read=1, etapa="G10-P1", param="RESET"),
-        "G10-P2 larguras a +7 V": dict(modo="Larguras", V_fixo=7, larguras="1, 2, 5, 10, 50, 100", n_pulsos=10, aleatorio=True, reset_ref="0, -5, 0", etapa="G10-P2", param="Vp7p0"),
-        "G10-P2 larguras a -3,5 V": dict(modo="Larguras", V_fixo=-3.5, larguras="1, 2, 5, 10, 50, 100", n_pulsos=10, aleatorio=True, reset_ref="0, 10, 0", etapa="G10-P2", param="Vm3p5"),
+        "G10-FP impressao digital (3x +7/-3,5 V, 50 ms)": dict(modo="Alternado", V_set=7, V_reset=-3.5, w_set=50, w_reset=50, n_pulsos=6, reset_ref="", V_read=1, t_read=1, media_read=0.5, aleatorio=False, etapa="G10-FP", param="FP"),
+        "G10-P5 mapa do RESET (V x largura, 2 rep.)": dict(modo="Matriz RESET", amplitudes="-2, -2.5, -3, -3.5, -4, -5", larguras="5, 20, 100, 500", n_pulsos=3, n_prep=5, repeticoes=2, V_set=7, w_set=50, aleatorio=True, reset_ref="", V_read=1, etapa="G10-P5", param="MAPA-RESET"),
+        "G10-P1 SET +4..+9 V (ref. 10 pulsos -3,5 V)": dict(modo="Amplitudes", amplitudes="4, 5, 6, 7, 8, 9", w_fixo=50, n_pulsos=10, aleatorio=True, reset_ref="P -3.5 50 10", V_read=1, etapa="G10-P1", param="SET"),
+        "G10-P1 RESET -1..-5 V (ref. 10 pulsos +7 V)": dict(modo="Amplitudes", amplitudes="-1, -2, -3, -4, -5", w_fixo=50, n_pulsos=10, aleatorio=True, reset_ref="P 7 50 10", V_read=1, etapa="G10-P1", param="RESET"),
+        "G10-P2 larguras a +7 V (ref. pulsos)": dict(modo="Larguras", V_fixo=7, larguras="1, 2, 5, 10, 50, 100", n_pulsos=10, aleatorio=True, reset_ref="P -3.5 50 10", etapa="G10-P2", param="Vp7p0"),
+        "G10-P2 larguras a -3,5 V (ref. pulsos)": dict(modo="Larguras", V_fixo=-3.5, larguras="1, 2, 5, 10, 50, 100", n_pulsos=10, aleatorio=True, reset_ref="P 7 50 10", etapa="G10-P2", param="Vm3p5"),
         "G10-P4 comparacao 13/05/2026 (+7/-3,5 V, leitura +4 V)": dict(modo="Amplitudes", amplitudes="7, -3.5", w_fixo=50, n_pulsos=100, aleatorio=False, reset_ref="", V_read=4, etapa="G10-P4", param=""),
         "Alternado SET/RESET": dict(modo="Alternado", V_set=7, V_reset=-3.5, w_set=50, w_reset=50, n_pulsos=20, reset_ref="", etapa="G10", param="ALT"),
     }
@@ -279,8 +291,14 @@ class AbaPulsos(AbaMedida):
         self.add(pf, "larguras", Campo(pf, "Larguras", "1, 2, 5, 10, 50, 100", "ms"))
         self.add(pf, "V_fixo", Campo(pf, "V fixo (Larguras)", 7.0, "V"))
         self.add(pf, "aleatorio", Marca(pf, "Ordem sorteada", True))
-        self.add(pf, "reset_ref", Campo(pf, "Preparo antes de cada serie (vertices)", "0, -5, 0", "V",
-                                        dica="Varredura de referencia (ex.: RESET 0,-5,0). Vazio = nenhum."))
+        self.add(pf, "reset_ref", Campo(pf, "Referencia antes de cada serie", "P -3.5 50 10", "",
+                                        dica="Vertices de uma varredura (ex.: 0, -5, 0) ou trem de pulsos "
+                                             "'P <V> <largura_ms> <n>' (ex.: P -3.5 50 10). Vazio = nenhuma."))
+        secao(pf, "MATRIZ RESET (G10-P5)")
+        nota(pf, "Para cada V (Amplitudes) x largura (Larguras): n_prep pulsos de SET (V/largura SET) -> "
+                 "'Pulsos por serie' pulsos de RESET, com leitura apos cada pulso.")
+        self.add(pf, "n_prep", Campo(pf, "Pulsos de SET de preparo", 5))
+        self.add(pf, "repeticoes", Campo(pf, "Repeticoes de cada combinacao", 2))
         secao(pf, "GERAL")
         self.add(pf, "n_pulsos", Campo(pf, "Pulsos por serie / nivel", 10))
         self.add(pf, "periodo", Campo(pf, "Periodo minimo entre pulsos (0 = o menor)", 0, "s",
@@ -296,8 +314,13 @@ class AbaPulsos(AbaMedida):
                  amplitudes=c["amplitudes"].lista(), w_fixo=c["w_fixo"].val / 1e3,
                  larguras=[x / 1e3 for x in c["larguras"].lista()], V_fixo=c["V_fixo"].val,
                  aleatorio=c["aleatorio"].get(), n_pulsos=int(c["n_pulsos"].val), periodo=c["periodo"].val,
-                 reset_ref=c["reset_ref"].lista() or None)
-        vs = [p["V_set"], p["V_reset"], p["V_fixo"]] + p["amplitudes"]
+                 reset_ref=parse_ref(c["reset_ref"].txt), n_prep=int(c["n_prep"].val),
+                 repeticoes=int(c["repeticoes"].val))
+        if isinstance(p["reset_ref"], dict):
+            vs_ref = [p["reset_ref"]["V"]]
+        else:
+            vs_ref = list(p["reset_ref"] or [])
+        vs = [p["V_set"], p["V_reset"], p["V_fixo"]] + p["amplitudes"] + vs_ref
         _validar_limites(max(abs(v) for v in vs), p["compliance"])
         return p
 
@@ -343,7 +366,7 @@ class AbaSinapse(AbaMedida):
         "G11-S1 LTP/LTD 50x(+7 V) / 50x(-3,5 V), 10 ciclos": dict(modo="LTP/LTD", n_pot=50, V_pot=7, n_dep=50, V_dep=-3.5, ciclos=10, V_read=1, etapa="G11-S1", param="LTP-LTD"),
         "G11-S1 ciclo extra com leitura +4 V": dict(modo="LTP/LTD", n_pot=50, V_pot=7, n_dep=50, V_dep=-3.5, ciclos=1, V_read=4, etapa="G11-S1", param="RD4V"),
         "G11-S2 amplitude (3 ciclos)": dict(modo="LTP/LTD", n_pot=50, V_pot=6, n_dep=50, V_dep=-2.5, ciclos=3, etapa="G11-S2", param="Vp6p0"),
-        "G11-S3 PPF +6 V, dt 0,1..10 s (5 rep.)": dict(modo="PPF", V=6, dts="0.1, 0.2, 0.5, 1, 2, 5, 10", reps=5, reset_ref="0, -5, 0", etapa="G11-S3", param="PPF"),
+        "G11-S3 PPF +6 V, dt 0,1..10 s (5 rep.)": dict(modo="PPF", V=6, dts="0.1, 0.2, 0.5, 1, 2, 5, 10", reps=5, reset_ref="P -3.5 50 10", etapa="G11-S3", param="PPF"),
     }
 
     def construir(self, pf):
@@ -359,7 +382,8 @@ class AbaSinapse(AbaMedida):
         self.add(pf, "dts", Campo(pf, "Intervalos dt", "0.1, 0.2, 0.5, 1, 2, 5, 10", "s",
                                   dica="O dt minimo = pulso + leitura + comunicacao; o dt real vai para o arquivo."))
         self.add(pf, "reps", Campo(pf, "Repeticoes por dt", 5))
-        self.add(pf, "reset_ref", Campo(pf, "RESET entre pares (vertices)", "0, -5, 0", "V"))
+        self.add(pf, "reset_ref", Campo(pf, "RESET entre pares", "P -3.5 50 10", "",
+                                        dica="Vertices (ex.: 0, -5, 0) ou trem de pulsos 'P <V> <largura_ms> <n>'."))
         self.add(pf, "aleatorio", Marca(pf, "Ordem sorteada dos dt", True))
         self.add(pf, "w", Campo(pf, "Largura dos pulsos", 50, "ms"))
         _campos_pulso_comuns(self, pf)
@@ -370,7 +394,7 @@ class AbaSinapse(AbaMedida):
         p = _p_leitura(c)
         p.update(modo=c["modo"].get(), n_pot=int(c["n_pot"].val), V_pot=c["V_pot"].val, n_dep=int(c["n_dep"].val),
                  V_dep=c["V_dep"].val, ciclos=int(c["ciclos"].val), V=c["V"].val, dts=c["dts"].lista(),
-                 reps=int(c["reps"].val), reset_ref=c["reset_ref"].lista() or None, aleatorio=c["aleatorio"].get(),
+                 reps=int(c["reps"].val), reset_ref=parse_ref(c["reset_ref"].txt), aleatorio=c["aleatorio"].get(),
                  w=c["w"].val / 1e3)
         _validar_limites(max(abs(p["V_pot"]), abs(p["V_dep"]), abs(p["V"])), p["compliance"])
         return p
@@ -405,6 +429,9 @@ class AbaCiclos(AbaMedida):
         "G08-C1 DC 500 ciclos (+10 / -5 V, leitura +1 V)": dict(modo="DC", N=500, v_set="0, 10, 0", v_reset="0, -5, 0", V_read=1, t_read=0.2, bloco=100, etapa="G08-C1"),
         "G08-C2 pulsado 1000 ciclos (+7 / -4 V)": dict(modo="Pulsado", N=1000, Vp_set=7, Vp_reset=-4, w=50, V_read=1, t_read=0.2, bloco=100, etapa="G08-C2"),
         "G08-C3 recuperacao: 50 ciclos DC": dict(modo="DC", N=50, v_set="0, 10, 0", v_reset="0, -5, 0", bloco=100, etapa="G08-C3"),
+        "[E1] G08-C1 DC 500 ciclos + F-P a cada 100": dict(modo="DC", N=500, v_set="0, 10, 0", v_reset="0, -5, 0", V_read=1, t_read=0.2, bloco=100, fp_cada=100, fp_w=50, fp_Vset=7, fp_Vreset=-3.5, etapa="G08-C1"),
+        "[E2] G08-C2 pulsos 50 ms (+7/-3,5 V), 10^4 + F-P a cada 1000": dict(modo="Pulsado", N=10000, Vp_set=7, Vp_reset=-3.5, w=50, V_read=1, t_read=0.2, bloco=1000, fp_cada=1000, fp_w=50, fp_Vset=7, fp_Vreset=-3.5, etapa="G08-C2"),
+        "[E3] G08-C2 pulsos curtos w_op (+7/-3,5 V), 10^4 + F-P a cada 1000": dict(modo="Pulsado", N=10000, Vp_set=7, Vp_reset=-3.5, w=5, V_read=1, t_read=0.2, bloco=1000, fp_cada=1000, fp_w=50, fp_Vset=7, fp_Vreset=-3.5, etapa="G08-C2"),
     }
 
     def construir(self, pf):
@@ -427,6 +454,12 @@ class AbaCiclos(AbaMedida):
         self.add(pf, "nplc_read", Campo(pf, "NPLC da leitura", 1))
         self.add(pf, "bloco", Campo(pf, "Ciclos por arquivo (B1, B2...)", 100))
         self.add(pf, "parar_ruptura", Marca(pf, "Parar se leitura > 0,9 x compliance", True))
+        secao(pf, "IMPRESSAO DIGITAL POR PULSOS (F-P)")
+        nota(pf, "No inicio e a cada N ciclos: 3 x [SET -> leitura; RESET -> leitura] (arquivo <B>-FP). 0 = desligado.")
+        self.add(pf, "fp_cada", Campo(pf, "F-P a cada (ciclos)", 0))
+        self.add(pf, "fp_Vset", Campo(pf, "F-P: pulso SET", 7.0, "V"))
+        self.add(pf, "fp_Vreset", Campo(pf, "F-P: pulso RESET", -3.5, "V"))
+        self.add(pf, "fp_w", Campo(pf, "F-P: largura", 50, "ms"))
 
     def parametros(self):
         c = self.campos
@@ -436,8 +469,10 @@ class AbaCiclos(AbaMedida):
                  Vp_set=c["Vp_set"].val, Vp_reset=c["Vp_reset"].val, w=c["w"].val / 1e3,
                  nplc_pulso=c["nplc_pulso"].val, V_read=c["V_read"].val, t_read=c["t_read"].val,
                  media_read=c["media_read"].val, nplc_read=c["nplc_read"].val, bloco=int(c["bloco"].val),
-                 parar_ruptura=c["parar_ruptura"].get())
-        _validar_limites(max(map(abs, p["v_set"] + p["v_reset"] + [p["Vp_set"], p["Vp_reset"]])), p["compliance"])
+                 parar_ruptura=c["parar_ruptura"].get(), fp_cada=int(c["fp_cada"].val),
+                 fp_Vset=c["fp_Vset"].val, fp_Vreset=c["fp_Vreset"].val, fp_w=c["fp_w"].val / 1e3)
+        _validar_limites(max(map(abs, p["v_set"] + p["v_reset"] + [p["Vp_set"], p["Vp_reset"], p["fp_Vset"], p["fp_Vreset"]])),
+                         p["compliance"])
         return p
 
     def executar(self, motor, p):
@@ -493,6 +528,9 @@ class AbaRetencao(AbaMedida):
         "G09-R1 perturbacao +0,5 V": dict(preparo="varredura", prep_vertices="0, 10, 0", V_read=0.5, t_on=0.1, media=0.05, agenda="Periodica", periodo=1.0, n_leituras=1000, entre="0 V", etapa="G09-R1", param="RD0p5V"),
         "G09-R2 retencao LRS (SET, ate 10^4 s)": dict(preparo="varredura", prep_vertices="0, 10, 0", V_read=1, t_on=1, media=0.5, agenda="Tempos (lista)", tempos=T_LOG, entre="0 V", etapa="G09-R2", param="LRS"),
         "G09-R2 retencao HRS (RESET, ate 10^4 s)": dict(preparo="varredura", prep_vertices="0, -5, 0", V_read=1, t_on=1, media=0.5, agenda="Tempos (lista)", tempos=T_LOG, entre="0 V", etapa="G09-R2", param="HRS"),
+        "[T1] G09-R2 retencao LRS (SET por 10 pulsos +7 V/50 ms)": dict(preparo="pulsos", prep_V=7, prep_w=50, prep_n=10, V_read=1, t_on=1, media=0.5, agenda="Tempos (lista)", tempos=T_LOG, entre="0 V", etapa="G09-R2", param="LRS"),
+        "[T2] G09-R2 retencao HRS (RESET por 10 pulsos -3,5 V/50 ms)": dict(preparo="pulsos", prep_V=-3.5, prep_w=50, prep_n=10, V_read=1, t_on=1, media=0.5, agenda="Tempos (lista)", tempos=T_LOG, entre="0 V", etapa="G09-R2", param="HRS"),
+        "[T1] G09-R1 perturbacao +1 V (SET por pulsos)": dict(preparo="pulsos", prep_V=7, prep_w=50, prep_n=10, V_read=1, t_on=0.1, media=0.05, agenda="Periodica", periodo=1.0, n_leituras=1000, entre="0 V", etapa="G09-R1", param="RD1V"),
         "G09-R3 pad de referencia (sem escrita)": dict(preparo="nenhum", V_read=1, t_on=1, media=0.5, agenda="Tempos (lista)", tempos=T_LOG, entre="0 V", etapa="G09-R3", param="REF"),
         "G11-S4 trem de 5 pulsos +7 V, leituras 1..1000 s": dict(preparo="pulsos", prep_V=7, prep_w=50, prep_n=5, V_read=1, t_on=0.2, media=0.1, agenda="Tempos (lista)", tempos="1, 3, 10, 30, 100, 300, 1000", entre="0 V", etapa="G11-S4", param="N5"),
     }
@@ -584,6 +622,10 @@ class AbaTransiente(AbaMedida):
         "G17 VOC_HRS (RESET -> I = 0, 300 s)": dict(modo="I = 0 -> V_oc(t)", dur_voc=300, intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="varredura", prep_vertices="0, -5, 0", etapa="G17", param="VOC_HRS"),
         "G17 ISC_LRS (SET -> 0 V, 120 s)": dict(modo="V fixo -> I(t)", segmentos="0:120", intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="varredura", prep_vertices="0, 10, 0", etapa="G17", param="ISC_LRS"),
         "G17 ISC_HRS (RESET -> 0 V, 120 s)": dict(modo="V fixo -> I(t)", segmentos="0:120", intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="varredura", prep_vertices="0, -5, 0", etapa="G17", param="ISC_HRS"),
+        "[P] G17 VOC_LRS (10 pulsos +7 V -> I = 0, 300 s)": dict(modo="I = 0 -> V_oc(t)", dur_voc=300, intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="pulsos", prep_V=7, prep_w=50, prep_n=10, etapa="G17", param="VOC_LRS"),
+        "[P] G17 VOC_HRS (10 pulsos -3,5 V -> I = 0, 300 s)": dict(modo="I = 0 -> V_oc(t)", dur_voc=300, intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="pulsos", prep_V=-3.5, prep_w=50, prep_n=10, etapa="G17", param="VOC_HRS"),
+        "[P] G17 ISC_LRS (10 pulsos +7 V -> 0 V, 120 s)": dict(modo="V fixo -> I(t)", segmentos="0:120", intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="pulsos", prep_V=7, prep_w=50, prep_n=10, etapa="G17", param="ISC_LRS"),
+        "[P] G17 ISC_HRS (10 pulsos -3,5 V -> 0 V, 120 s)": dict(modo="V fixo -> I(t)", segmentos="0:120", intervalo=0.5, rapida_n=100, rapida_dt=0.01, preparo="pulsos", prep_V=-3.5, prep_w=50, prep_n=10, etapa="G17", param="ISC_HRS"),
         "G17 VOC_virgem (120 s)": dict(modo="I = 0 -> V_oc(t)", dur_voc=120, intervalo=0.5, preparo="nenhum", etapa="G17", param="VOC_virgem"),
         "Capacitor: degrau 0 -> +1 V -> 0 (carga e absorcao)": dict(modo="V fixo -> I(t)", segmentos="1:60, 0:60", intervalo=0.5, rapida_n=500, rapida_dt=0.002, nplc=0.01, preparo="nenhum", etapa="CAP", param="degrau1V"),
     }

@@ -425,8 +425,27 @@ class App(ctk.CTk):
         pasta = fa.pasta_destino(meta["raiz"], arq.etapa, meta["amostra"])
         nome = fa.nome_arquivo(meta["amostra"], meta["pad"], arq.etapa, arq.param)
         try:
-            c = fa.escrever_csv(os.path.join(pasta, nome), self._cabecalho(arq, meta), arq.colunas, arq.linhas)
+            cab = self._cabecalho(arq, meta)
+            Q, E = (arq.resumo or {}).get("dose_Q_C"), (arq.resumo or {}).get("dose_E_J")
+            Q0 = E0 = None
+            if Q is not None:
+                try:
+                    Q0, E0 = fa.dose_acumulada(meta["raiz"], meta["amostra"], meta["pad"])
+                    cab["dose_acum_pad_Q_C"], cab["dose_acum_pad_E_J"] = Q0 + Q, E0 + (E or 0.0)
+                    cab["dose_livro"] = fa.caminho_dose(meta["raiz"], meta["amostra"])
+                except Exception as e:
+                    self.log(f"(livro de dose ilegivel: {e})", "warn")
+            c = fa.escrever_csv(os.path.join(pasta, nome), cab, arq.colunas, arq.linhas)
             self.log(f"Gravado: {c}", "info")
+            if Q0 is not None:
+                try:
+                    fa.registrar_dose(meta["raiz"], meta["amostra"], {
+                        "gravado_em": datetime.now().isoformat(timespec="seconds"), "pad": meta["pad"],
+                        "guia_etapa": arq.etapa, "arquivo": os.path.basename(c), "dose_Q_C": float(Q),
+                        "dose_E_J": float(E or 0.0), "Q_acum_pad_C": Q0 + Q, "E_acum_pad_J": E0 + (E or 0.0)})
+                    self.log(f"Dose: {Q*1e3:.3g} mC neste arquivo; acumulada no pad {meta['pad']}: {(Q0+Q)*1e3:.4g} mC", "info")
+                except Exception as e:
+                    self.log(f"(livro de dose nao gravado: {e})", "warn")
             return c
         except Exception as e:
             self.log(f"ERRO ao gravar {nome}: {e}", "error")
