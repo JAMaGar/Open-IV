@@ -127,7 +127,21 @@ class CelulaSolar:
         return 0.5 * (lo + hi), 50.0
 
 
-MODELOS = {"mis": CapacitorMemoria, "solar": CelulaSolar, "resistor": Resistor}
+def _resistor_100k():
+    r = Resistor(1e5)
+    r.nome = "Resistor 100 kOhm (calibracao de sessao)"
+    return r
+
+
+MODELOS = {"mis": CapacitorMemoria, "solar": CelulaSolar, "resistor": Resistor, "resistor100k": _resistor_100k}
+
+# Falhas injetaveis (1.3.0), para testar os criterios de QC sem o instrumento:
+#   curto        pad em curto (100 Ohm): a leitura bate no compliance
+#   aberto       ponta sem contato: so ruido (~50 fA)
+#   fonte_presa  falha vista no G05-M2 do 12P4: V medido preso em -0,91 V, I = -10,5 uA, sem compliance_flag
+#   ruptura      o pad rompe (50 Ohm): leituras acima de 0,9 x compliance
+#   comunicacao  o 2400 para de responder
+FALHAS = ("curto", "aberto", "fonte_presa", "ruptura", "comunicacao")
 
 
 # ============================================================ instrumento
@@ -166,6 +180,8 @@ class SimTransporte:
         self._parcial_ocup = 0            # bytes da linha parcial que chegaram com o interpretador ocupado
         self._descartando = False         # linha corrompida por overrun: ignora ate o proximo LF
         self._inicio_cmd = 0.0
+        self.falha = None                 # uma das FALHAS (None = instrumento e amostra normais)
+        self.falha_apos_s = 0.0           # instante (relogio simulado) a partir do qual a falha vale
         self.reset()
 
     # ---- interface de transporte
@@ -251,7 +267,12 @@ class SimTransporte:
         self._out.append(txt)
         self._prontos.append(self._ocupado_ate if self.buffer_bytes else self.t)
 
+    def _falha_ativa(self):
+        return self.falha if self.falha and self.t >= self.falha_apos_s else None
+
     def readline(self, timeout=5.0):
+        if self._falha_ativa() == "comunicacao":
+            self._out.clear(); self._prontos.clear()
         if not self._out:
             if self.tempo_real:
                 time.sleep(min(timeout, 0.05))
@@ -462,10 +483,19 @@ class SimTransporte:
                 i = self.dev.corrente(lv, self.t)
                 if self.ruido:
                     i += self.rng.normal(0, 2e-12 / math.sqrt(max(s["nplc"], 0.01))) + i * self.rng.normal(0, 0.0003)
+                falha = self._falha_ativa()
+                if falha == "curto":
+                    i = lv / 100.0
+                elif falha == "aberto":
+                    i = self.rng.normal(0, 5e-14)
+                elif falha == "ruptura":
+                    i = lv / 50.0
                 if abs(i) > s["iprot"]:
                     i = math.copysign(s["iprot"], i)
                     stat |= 8
                 v = lv
+                if falha == "fonte_presa":
+                    v, i, stat = -0.91, -10.5e-6, 0
             else:
                 voc, rint = self.dev.voc()
                 v = voc + lv * rint

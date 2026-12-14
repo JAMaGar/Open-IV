@@ -399,57 +399,11 @@ class App(ctk.CTk):
             pass
 
     def _cabecalho(self, arq, meta):
-        k = self.k
-        cab = {"amostra": meta["amostra"], "pad": meta["pad"], "grupo": meta["grupo"],
-               "guia_etapa": arq.etapa, "sessao": meta["sessao"],
-               "data_hora_inicio": meta["inicio"].isoformat(timespec="seconds"),
-               "operador": meta["operador"], "instrumento": meta["instrumento"],
-               "programa_versao": VERSAO_COMPLETA, "luz": meta["luz"], "T_amb_C": meta["T_amb_C"],
-               "UR_pct": meta["UR_pct"], "parametros": arq.meta, "observacao": meta["observacao"],
-               "config_instrumento": {"terminais": k.cfg["terminais"], "quatro_fios": k.cfg["quatro_fios"],
-                                      "saida_off": k.cfg["modo_off"], "autozero_DC": k.cfg["autozero"],
-                                      "display_off": k.cfg["display_off"], "baud": k.baud, "rede_Hz": k.lfr,
-                                      "sobrecarga_SDM_ms": round(k.sobrecarga_s * 1e3, 4),
-                                      "limite_V_amostra": k.v_max, "limite_I_amostra_A": k.i_max},
-               "temporizacao": "listas executadas pelo 2400 (custom sweep); t_s = carimbo de tempo do 2400",
-               "arquivo_gravado_em": datetime.now().isoformat(timespec="seconds")}
-        for kk, v in (arq.resumo or {}).items():
-            cab[f"resumo_{kk}"] = v
-        return cab
+        return fa.cabecalho(arq, meta, self.k, VERSAO_COMPLETA)
 
     def salvar_arquivo(self, arq, meta):
-        if not meta.get("autosalvar", True) or not arq.linhas:
-            if arq.linhas:
-                self.log(f"(nao gravado: autosalvar desligado) {arq.etapa} {arq.param}", "warn")
-            return None
-        pasta = fa.pasta_destino(meta["raiz"], arq.etapa, meta["amostra"])
-        nome = fa.nome_arquivo(meta["amostra"], meta["pad"], arq.etapa, arq.param)
-        try:
-            cab = self._cabecalho(arq, meta)
-            Q, E = (arq.resumo or {}).get("dose_Q_C"), (arq.resumo or {}).get("dose_E_J")
-            Q0 = E0 = None
-            if Q is not None:
-                try:
-                    Q0, E0 = fa.dose_acumulada(meta["raiz"], meta["amostra"], meta["pad"])
-                    cab["dose_acum_pad_Q_C"], cab["dose_acum_pad_E_J"] = Q0 + Q, E0 + (E or 0.0)
-                    cab["dose_livro"] = fa.caminho_dose(meta["raiz"], meta["amostra"])
-                except Exception as e:
-                    self.log(f"(livro de dose ilegivel: {e})", "warn")
-            c = fa.escrever_csv(os.path.join(pasta, nome), cab, arq.colunas, arq.linhas)
-            self.log(f"Gravado: {c}", "info")
-            if Q0 is not None:
-                try:
-                    fa.registrar_dose(meta["raiz"], meta["amostra"], {
-                        "gravado_em": datetime.now().isoformat(timespec="seconds"), "pad": meta["pad"],
-                        "guia_etapa": arq.etapa, "arquivo": os.path.basename(c), "dose_Q_C": float(Q),
-                        "dose_E_J": float(E or 0.0), "Q_acum_pad_C": Q0 + Q, "E_acum_pad_J": E0 + (E or 0.0)})
-                    self.log(f"Dose: {Q*1e3:.3g} mC neste arquivo; acumulada no pad {meta['pad']}: {(Q0+Q)*1e3:.4g} mC", "info")
-                except Exception as e:
-                    self.log(f"(livro de dose nao gravado: {e})", "warn")
-            return c
-        except Exception as e:
-            self.log(f"ERRO ao gravar {nome}: {e}", "error")
-            return None
+        # a gravacao fica em arquivos.py (compartilhada com o Autonomous-IV)
+        return fa.gravar_arquivo(arq, meta, self.k, VERSAO_COMPLETA, self.log)
 
     def salvar_parcial(self, arq, meta):
         """Copia de seguranca (sobrescrita a cada chamada; apagada ao fim da medida)."""

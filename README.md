@@ -177,7 +177,37 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.2.0 (03/12/2026)
+## 7. Mudanças da versão 1.3.0 (11/12/2026)
+
+Motivação: permitir que o **Autonomous-IV** (pasta `Autonomus-IV`) execute a coletânea inteira de um pad usando este mesmo pacote, sem duplicar código. O comportamento da interface não mudou (verificado: os 72 presets antigos dão parâmetros idênticos e os arquivos gravados são idênticos byte a byte).
+
+### Especificação sem interface (`open_iv/especificacao.py`)
+- Os presets e a conversão campos → dicionário do motor saíram de `gui/mis.py` para funções puras (`p_iv`, `p_pulsos`, ..., `campos_completos`, `parametros`). As abas chamam essas funções.
+
+### Presets completos (nada herdado da tela)
+- Toda predefinição agora fixa compliance, NPLC, passo, atraso, faixa, leitura etc. (padrões da PS551-0h: 10 mA, NPLC 1, passo 0,1 V, atraso 0,1 s, leitura +1 V). O que o preset já definia continua valendo (ex.: PS550-0h com 50 mA). Antes, um campo não listado ficava como o operador tinha deixado (o E1 do 10P1 saiu com 50 mA).
+- Presets novos: `G04-E3 ... (HRS3)` e `(LRS3)`, `Laco DC final (Lfin)`, `G15 preparo HRS/LRS` e `G15 laco`, `Calibracao: ponta suspensa (open)`, `Trem de RESET 10 x -3,5 V`, `G08-C3` pulsado e DC com F-P antes e depois, `[T1] G09-R1 +0,5 V (SET por pulsos)`, `G09-R4 leitura unica`, `G11-S4` com trens de 10, 20 e 50 pulsos.
+
+### Gravação fora da interface
+- `arquivos.gravar_arquivo(arq, meta, k, versao)` e `arquivos.cabecalho(...)`: o mesmo código de `App.salvar_arquivo`. `meta['pasta']` (opcional) troca a pasta de destino; `meta['extra_cabecalho']` acrescenta campos ao cabeçalho.
+
+### Motor
+- `exp_ciclos`: `ciclo_inicial` e `fp_inicial` (endurance dividido em etapas que continuam a numeração dos ciclos e dos blocos B<n>); `fp_reset_primeiro` (F-P na ordem do G08: RESET antes do SET).
+- Retenção e I(t): `reset_ref` (varredura ou trem de pulsos) antes do preparo, para o RESET entre os trens do G11-S4. A referência é gravada como texto no cabeçalho.
+
+### Análise e simulador
+- `analise.py`: `i_plat` e `serie_compliance` (G05-M2), `w_op` (G10-P2), `mapa_reset` (G10-P5), `saltos`, `fonte_presa`, `sig`.
+- `simulador.py`: falhas injetáveis (`tr.falha = 'curto' | 'aberto' | 'fonte_presa' | 'ruptura' | 'comunicacao'`) e o modelo `resistor100k`.
+
+### Testes
+`python testes/teste_1_3.py` (presets sobre uma tela com valores absurdos, gravação, falhas, ciclos em etapas, referência antes do preparo, valores derivados). `teste_motor.py` e `teste_1_2.py` continuam passando.
+
+### Ordem da impressão digital por pulsos (F-P), decisão de 14-12-2026
+- **1ª F-P do pad:** preset `G10-FP impressao digital (3x +7/-3,5 V, 50 ms)`, SET primeiro nos 3 pares. A primeira polarização negativa já muda o comportamento do dispositivo.
+- **F-P seguintes:** preset `G10-FP impressao digital seguinte (3x -3,5/+7 V, RESET primeiro)`, na ordem do G08 (RESET → leitura; SET → leitura).
+- **Aba Ciclos:** `fp_reset_primeiro = True` (usado pelo Autonomous-IV) faz as F-P dos ciclos começarem pelo RESET; o padrão da aba continua SET primeiro.
+
+## 7.1 Mudanças da versão 1.2.0 (03/12/2026)
 
 Motivação: na PS551-0h a janela de memória cai com o número de ciclos. Um laço DC −5 → +10 → −5 V injeta ~350× mais carga que um par de pulsos de 50 ms. A 1.2.0 contabiliza a carga e a energia aplicadas a cada pad e permite trabalhar só com pulsos depois da formação.
 
@@ -309,9 +339,12 @@ Open-IV.py                 ponto de entrada (--simular mis|solar|resistor)
 open_iv/transporte.py      serial (pyserial; fallback Win32)
 open_iv/keithley.py        driver SCPI: listas temporizadas, configuracao, parse com status
 open_iv/medidas.py         motor: primitivas (varrer, ler, pulso) e experimentos por guia
+open_iv/especificacao.py   presets e conversao campos -> motor (sem interface; 1.3.0)
 open_iv/analise.py         B/A, V_set, RR, taxa real; parametros solares; ajuste de diodo
 open_iv/arquivos.py        nomes, pastas, CSV com cabecalho, configuracao persistente
 open_iv/simulador.py       simulador do 2400 (capacitor MIS, celula solar, resistor)
 open_iv/gui/               interface (customtkinter): app, mis, solar, instrumento, base
 testes/teste_motor.py      testes do motor com o simulador
+testes/teste_1_2.py        testes da 1.2.0
+testes/teste_1_3.py        testes da 1.3.0
 ```

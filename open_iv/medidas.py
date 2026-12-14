@@ -966,11 +966,15 @@ class Motor:
         p: modo ('DC'|'Pulsado'), N, v_set, v_reset (vertices, DC), passo, atraso, nplc,
            Vp_set, Vp_reset, w (pulsado), V_read, t_read, media_read, nplc_read, compliance,
            bloco (ciclos por arquivo), parar_ruptura, etapa
+           ciclo_inicial (continua a numeracao de uma etapa anterior: ciclos e blocos B<n>),
+           fp_inicial (False: sem a F-P do inicio, ja feita no fim da etapa anterior),
+           fp_reset_primeiro (True: F-P na ordem do G08, RESET antes do SET)
         """
         N = int(p["N"])
         bloco = max(1, int(p.get("bloco", 100)))
+        c0 = int(p.get("ciclo_inicial", 0) or 0)
         linhas, curvas = [], []
-        nb = 1
+        nb = c0 // bloco + 1
         if p["modo"] == "DC":
             tc = (self.est_varredura(p["v_set"], p["passo"], p["atraso"], p["nplc"]) +
                   self.est_varredura(p["v_reset"], p["passo"], p["atraso"], p["nplc"]))
@@ -985,8 +989,11 @@ class Motor:
 
         def fazer_fp(c):
             """Impressao digital por pulsos (F-P): fp_n x [SET -> leitura; RESET -> leitura]."""
+            ordem = (("LRS", p.get("fp_Vset", 7.0)), ("HRS", p.get("fp_Vreset", -3.5)))
+            if p.get("fp_reset_primeiro"):     # ordem do G08/G10-P0: RESET -> leitura; SET -> leitura
+                ordem = ordem[::-1]
             for j in range(1, fp_n + 1):
-                for est, Vw in (("LRS", p.get("fp_Vset", 7.0)), ("HRS", p.get("fp_Vreset", -3.5))):
+                for est, Vw in ordem:
                     P = self.pulso(Vw, p.get("fp_w", 0.05), 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
                     L = self.ler(p["V_read"], p.get("fp_t_read", 1.0), p.get("fp_media", 0.5), p["nplc_read"], p["compliance"])
                     fps.append({"ciclo": c, "k": j, "estado": est, "V_write_V": Vw, "w_calibrada_ms": P["W_cal"] * 1e3,
@@ -1018,9 +1025,9 @@ class Motor:
             nb += 1
 
         try:
-            if fp_k > 0:
-                fazer_fp(0)
-            for c in range(1, N + 1):
+            if fp_k > 0 and p.get("fp_inicial", True):
+                fazer_fp(c0)
+            for c in range(c0 + 1, c0 + N + 1):
                 ln = {"ciclo": c}
                 if p["modo"] == "DC":
                     dS = self.varrer(p["v_set"], p["passo"], p["atraso"], p["nplc"], p["compliance"])
@@ -1051,8 +1058,8 @@ class Motor:
                 ln["Q_medida_C"], ln["E_medida_J"] = self.dose_med[0], self.dose_med[1]
                 linhas.append(ln)
                 self.ctx.ponto(ln)
-                self.ctx.progresso(c / N, f"ciclo {c}/{N}")
-                if c % 10 == 0 or c == 1:
+                self.ctx.progresso((c - c0) / N, f"ciclo {c}/{c0 + N}")
+                if c % 10 == 0 or c == c0 + 1:
                     self.ctx.log(f"Ciclo {c}: I_LRS={LS['I']:.3e} A, I_HRS={LR['I']:.3e} A, razao={ln['razao']:.2f}", "rx")
                 self.ctx.parcial(Arquivo(p["etapa"], f"B{nb}", _cols(linhas), linhas, {}, {}, "ciclos"))
                 if p.get("parar_ruptura", True) and max(abs(LS["I"]), abs(LR["I"])) > 0.9 * p["compliance"]:
@@ -1069,6 +1076,9 @@ class Motor:
     # ---------------------------------------------------------------- G09 retencao
     def _preparo(self, p):
         """Escrita antes de retencao/V_oc. Retorna o instante (tempo do instrumento) do fim."""
+        if p.get("reset_ref"):                 # ex.: RESET por pulsos antes de cada trem (G11-S4)
+            self.ctx.log(f"Referencia antes do preparo: {txt_ref(p['reset_ref'])}")
+            self.referencia(p["reset_ref"], p)
         tipo = p.get("preparo", "nenhum")
         if tipo == "varredura":
             d = self.varrer(p["prep_vertices"], p.get("prep_passo", 0.1), p.get("prep_atraso", 0.1),
@@ -1087,12 +1097,13 @@ class Motor:
 
     def _est_preparo(self, p):
         tipo = p.get("preparo", "nenhum")
+        t_ref = self.est_referencia(p.get("reset_ref"), p)
         if tipo == "varredura":
-            return self.est_varredura(p["prep_vertices"], p.get("prep_passo", 0.1), p.get("prep_atraso", 0.1),
-                                      p.get("prep_nplc", 1))
+            return t_ref + self.est_varredura(p["prep_vertices"], p.get("prep_passo", 0.1), p.get("prep_atraso", 0.1),
+                                              p.get("prep_nplc", 1))
         if tipo == "pulsos":
-            return int(p.get("prep_n", 1)) * self.est_pulso(p["prep_w"])
-        return 0.0
+            return t_ref + int(p.get("prep_n", 1)) * self.est_pulso(p["prep_w"])
+        return t_ref
 
     def exp_retencao(self, p):
         """
@@ -1147,7 +1158,7 @@ class Motor:
                 t = np.array([l["t_s"] for l in linhas], float)
                 res = {"primeira_leitura_s": float(t[0]), "deriva_pct": float((I[-1] / I[0] - 1) * 100) if I[0] else float("nan"),
                        "inclinacao_dlogI_dlogt": an.inclinacao_loglog(t, I)}
-                meta = {k: v for k, v in p.items() if k not in ("etapa", "param")}
+                meta = _meta_txt({k: v for k, v in p.items() if k not in ("etapa", "param")})
                 self.ctx.arquivo(Arquivo(p["etapa"], p.get("param") or "RET", _cols(linhas), linhas, meta, res, "retencao"))
 
     # ---------------------------------------------------------------- transientes, V fixo, V_oc
@@ -1220,7 +1231,7 @@ class Motor:
         finally:
             self.finalizar()
             if linhas:
-                meta = {k: v for k, v in p.items() if k not in ("etapa", "param")}
+                meta = _meta_txt({k: v for k, v in p.items() if k not in ("etapa", "param")})
                 if p["modo"] == "Voc":
                     v = np.array([l["V_V"] for l in linhas])
                     resumo.update({"Voc_inicial_V": float(v[0]), "Voc_final_V": float(v[-1])})

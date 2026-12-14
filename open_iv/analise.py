@@ -150,6 +150,121 @@ def inclinacao_loglog(t, I):
     return float(p[0])
 
 
+# ============================================================ valores derivados e QC (1.3.0, Autonomous-IV)
+def sig(x, n=2):
+    """x com n algarismos significativos (0,0001664 -> 0,00017)."""
+    if not np.isfinite(x) or x == 0:
+        return float(x)
+    return float(round(x, -int(math.floor(math.log10(abs(x)))) + (n - 1)))
+
+
+def i_plat(V, I, V_alvo=8.0):
+    """G05-M2: corrente na ida a +8 V do arquivo FSET (1a passagem por V_alvo)."""
+    p = passagens(V, I, V_alvo)
+    return abs(p[0]) if p else float("nan")
+
+
+def serie_compliance(I_plat, fracoes=(0.1, 0.2, 0.3, 0.5, 0.7)):
+    """Compliances do G05-M2 = fracao x I_plat, com 2 algarismos significativos."""
+    return [sig(f * I_plat, 2) for f in fracoes]
+
+
+def _series(linhas):
+    """Linhas de um arquivo de pulsos agrupadas por serie, na ordem do arquivo."""
+    out = {}
+    for ln in linhas:
+        out.setdefault(ln.get("serie"), []).append(ln)
+    return out
+
+
+def variacao_por_largura(linhas):
+    """
+    G10-P2 (modo Larguras): {largura_ms: |I_read(ultimo pulso) - I_read(leitura inicial)|} por serie.
+    A leitura inicial (n = 0) vem logo depois da referencia por pulsos.
+    """
+    out = {}
+    for _, sub in _series(linhas).items():
+        ini = [l for l in sub if int(float(l.get("n", 0))) == 0]
+        pul = [l for l in sub if int(float(l.get("n", 0))) > 0]
+        if not ini or not pul:
+            continue
+        w = float(pul[0]["w_nominal_ms"])
+        out[w] = abs(float(pul[-1]["I_read_A"]) - float(ini[0]["I_read_A"]))
+    return out
+
+
+def w_op(linhas, frac=0.5, w_ref_ms=50.0):
+    """
+    G10-P2: menor largura com variacao >= frac x variacao a w_ref_ms (50 ms).
+    Retorna (w_op_ms ou nan, {largura_ms: variacao relativa}).
+    """
+    dv = variacao_por_largura(linhas)
+    ref = dv.get(float(w_ref_ms))
+    if not ref:
+        return float("nan"), {}
+    rel = {w: d / ref for w, d in sorted(dv.items())}
+    ok = [w for w, r in rel.items() if r >= frac]
+    return (min(ok) if ok else float("nan")), rel
+
+
+def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9):
+    """
+    G10-P5 (Matriz RESET). Para cada serie (V_reset, largura, repeticao), na ordem executada:
+      I_LRS     leitura apos o ultimo SET de preparo
+      I_fim     leitura apos o ultimo RESET
+      apagada   fracao apagada = 1 - I_fim / I_LRS
+      lrs_seg   I_LRS da serie seguinte / mediana dos I_LRS (o RESET nao prejudicou o SET seguinte)
+    Por combinacao (V, w): medias de 'apagada' e minimo de 'lrs_seg' entre as repeticoes.
+    Sugestao: o menor par (|V|, w) com apagada >= frac_min e lrs_seg >= lrs_min.
+    Retorna (sugestao (V, w_ms) ou None, tabela {(V, w_ms): {...}}).
+    """
+    ser = []
+    for nome, sub in _series(linhas).items():
+        prep = [l for l in sub if l.get("fase") == "SET_prep"]
+        rst = [l for l in sub if l.get("fase") == "RESET"]
+        if not prep or not rst:
+            continue
+        ser.append({"V": float(rst[0]["V_write_V"]), "w": float(rst[0]["w_nominal_ms"]),
+                    "I_LRS": abs(float(prep[-1]["I_read_A"])), "I_fim": abs(float(rst[-1]["I_read_A"]))})
+    if not ser:
+        return None, {}
+    med = float(np.median([s["I_LRS"] for s in ser]))
+    for j, s in enumerate(ser):
+        s["apagada"] = 1 - s["I_fim"] / s["I_LRS"] if s["I_LRS"] else float("nan")
+        s["lrs_seg"] = ser[j + 1]["I_LRS"] / med if j + 1 < len(ser) and med else float("nan")
+    tab = {}
+    for s in ser:
+        tab.setdefault((s["V"], s["w"]), []).append(s)
+    out = {}
+    for chave, lst in tab.items():
+        seg = [x["lrs_seg"] for x in lst if np.isfinite(x["lrs_seg"])]
+        out[chave] = {"apagada": float(np.nanmean([x["apagada"] for x in lst])),
+                      "lrs_seg_min": float(min(seg)) if seg else float("nan"), "n": len(lst)}
+    ok = [c for c, d in out.items() if d["apagada"] >= frac_min and (not np.isfinite(d["lrs_seg_min"]) or d["lrs_seg_min"] >= lrs_min)]
+    sug = min(ok, key=lambda c: (abs(c[0]), c[1])) if ok else None
+    return sug, out
+
+
+def saltos(V, I, fator=3.0, v_min=0.3):
+    """Degraus abruptos: |I| muda mais de 'fator' vezes entre pontos vizinhos com |V| > v_min. -> [(V, I_antes, I_depois)]"""
+    V, I = _arr(V), np.abs(_arr(I))
+    out = []
+    for k in range(len(V) - 1):
+        if abs(V[k]) > v_min and abs(V[k + 1]) > v_min and I[k] > 0 and I[k + 1] > 0:
+            r = I[k + 1] / I[k]
+            if r > fator or r < 1.0 / fator:
+                out.append((float(V[k + 1]), float(I[k]), float(I[k + 1])))
+    return out
+
+
+def fonte_presa(Vset, Vmed, comp, tol=0.05):
+    """Indices com |V_med - V_set| > tol sem compliance (falha vista no G05-M2 do 12P4)."""
+    Vset, Vmed = _arr(Vset), _arr(Vmed)
+    comp = np.asarray(comp, dtype=float) > 0
+    m = (np.abs(Vmed - Vset) > tol) & ~comp & np.isfinite(Vmed)
+    return [int(i) for i in np.where(m)[0]]
+
+
 # ============================================================ celulas solares / diodos
 def vt(T=300.0):
     return K_B * T / Q_E

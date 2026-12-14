@@ -128,6 +128,73 @@ def escrever_csv(caminho, cabecalho, colunas, linhas):
     return caminho
 
 
+# ============================================================ gravacao de um Arquivo do motor (1.3.0)
+def cabecalho(arq, meta, k, versao):
+    """
+    Cabecalho completo de um arquivo de medida. meta: amostra, pad, grupo, sessao, inicio (datetime),
+    operador, instrumento, luz, T_amb_C, UR_pct, observacao; opcional extra_cabecalho (dict).
+    k: Keithley2400 (configuracao e limites). versao: texto 'Open-IV x.y.z'.
+    """
+    cab = {"amostra": meta["amostra"], "pad": meta["pad"], "grupo": meta["grupo"],
+           "guia_etapa": arq.etapa, "sessao": meta["sessao"],
+           "data_hora_inicio": meta["inicio"].isoformat(timespec="seconds"),
+           "operador": meta["operador"], "instrumento": meta["instrumento"],
+           "programa_versao": versao, "luz": meta["luz"], "T_amb_C": meta["T_amb_C"],
+           "UR_pct": meta["UR_pct"], "parametros": arq.meta, "observacao": meta["observacao"],
+           "config_instrumento": {"terminais": k.cfg["terminais"], "quatro_fios": k.cfg["quatro_fios"],
+                                  "saida_off": k.cfg["modo_off"], "autozero_DC": k.cfg["autozero"],
+                                  "display_off": k.cfg["display_off"], "baud": k.baud, "rede_Hz": k.lfr,
+                                  "sobrecarga_SDM_ms": round(k.sobrecarga_s * 1e3, 4),
+                                  "limite_V_amostra": k.v_max, "limite_I_amostra_A": k.i_max},
+           "temporizacao": "listas executadas pelo 2400 (custom sweep); t_s = carimbo de tempo do 2400"}
+    cab.update(meta.get("extra_cabecalho") or {})
+    cab["arquivo_gravado_em"] = datetime.now().isoformat(timespec="seconds")
+    for kk, v in (arq.resumo or {}).items():
+        cab[f"resumo_{kk}"] = v
+    return cab
+
+
+def gravar_arquivo(arq, meta, k, versao, log=None):
+    """
+    Grava o Arquivo (nome, pasta, cabecalho) e registra a dose no livro do pad.
+    meta['pasta'] (opcional) substitui a pasta de destino (ex.: calibracao de sessao).
+    Retorna o caminho gravado ou None.
+    """
+    log = log or (lambda m, t="info": None)
+    if not meta.get("autosalvar", True) or not arq.linhas:
+        if arq.linhas:
+            log(f"(nao gravado: autosalvar desligado) {arq.etapa} {arq.param}", "warn")
+        return None
+    pasta = meta.get("pasta") or pasta_destino(meta["raiz"], arq.etapa, meta["amostra"])
+    nome = nome_arquivo(meta["amostra"], meta["pad"], arq.etapa, arq.param)
+    try:
+        cab = cabecalho(arq, meta, k, versao)
+        Q, E = (arq.resumo or {}).get("dose_Q_C"), (arq.resumo or {}).get("dose_E_J")
+        Q0 = E0 = None
+        if Q is not None:
+            try:
+                Q0, E0 = dose_acumulada(meta["raiz"], meta["amostra"], meta["pad"])
+                cab["dose_acum_pad_Q_C"], cab["dose_acum_pad_E_J"] = Q0 + Q, E0 + (E or 0.0)
+                cab["dose_livro"] = caminho_dose(meta["raiz"], meta["amostra"])
+            except Exception as e:
+                log(f"(livro de dose ilegivel: {e})", "warn")
+        c = escrever_csv(os.path.join(pasta, nome), cab, arq.colunas, arq.linhas)
+        log(f"Gravado: {c}", "info")
+        if Q0 is not None:
+            try:
+                registrar_dose(meta["raiz"], meta["amostra"], {
+                    "gravado_em": datetime.now().isoformat(timespec="seconds"), "pad": meta["pad"],
+                    "guia_etapa": arq.etapa, "arquivo": os.path.basename(c), "dose_Q_C": float(Q),
+                    "dose_E_J": float(E or 0.0), "Q_acum_pad_C": Q0 + Q, "E_acum_pad_J": E0 + (E or 0.0)})
+                log(f"Dose: {Q*1e3:.3g} mC neste arquivo; acumulada no pad {meta['pad']}: {(Q0+Q)*1e3:.4g} mC", "info")
+            except Exception as e:
+                log(f"(livro de dose nao gravado: {e})", "warn")
+        return c
+    except Exception as e:
+        log(f"ERRO ao gravar {nome}: {e}", "error")
+        return None
+
+
 # ============================================================ dose acumulada por pad
 COLS_DOSE = ["gravado_em", "pad", "guia_etapa", "arquivo", "dose_Q_C", "dose_E_J", "Q_acum_pad_C", "E_acum_pad_J"]
 

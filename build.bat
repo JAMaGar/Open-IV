@@ -12,7 +12,7 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b 1
 )
 echo [2/3] Testando o motor com o simulador (3-4 min)...
-python testes\teste_motor.py
+python testes\teste_motor.py && python testes\teste_1_2.py && python testes\teste_1_3.py
 if %ERRORLEVEL% NEQ 0 (
     echo  [ERRO] Os testes falharam. O executavel NAO foi gerado.
     pause

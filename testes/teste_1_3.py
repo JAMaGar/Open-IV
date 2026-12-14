@@ -1,0 +1,172 @@
+"""
+Testes das funcoes novas do Open-IV 1.3.0 (instrumento simulado, sem interface grafica):
+especificacao sem widgets (presets completos), gravacao fora da GUI, falhas injetaveis no
+simulador, ciclos em etapas (ciclo_inicial), referencia antes do preparo e valores derivados.
+Uso:  python testes/teste_1_3.py
+"""
+import os
+import sys
+import tempfile
+from datetime import datetime
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from open_iv.keithley import Keithley2400, ErroInstrumento
+from open_iv.simulador import SimTransporte
+from open_iv.medidas import Contexto, Motor, parse_ref
+from open_iv import especificacao as esp, arquivos as fa, analise as an, VERSAO_COMPLETA
+
+ARQS, FALHAS = [], []
+
+
+def checar(cond, msg):
+    print(("  OK   " if cond else "  FALHA ") + msg)
+    if not cond:
+        FALHAS.append(msg)
+
+
+def novo_motor(modelo="mis", falha=None, falha_apos_s=0.0):
+    tr = SimTransporte(modelo, baud=57600, tempo_real=False); tr.open()
+    k = Keithley2400(); k.conectar(tr, 57600)
+    tr.falha, tr.falha_apos_s = falha, tr.t + falha_apos_s
+    ctx = Contexto(k, log=lambda m, t="info": None, ao_arquivo=lambda a: ARQS.append(a))
+    return Motor(ctx), tr, k
+
+
+print("== 1. Presets completos: nada herdado da tela ==")
+# Tela com valores absurdos: cada preset aplicado sobre ela deve dar os mesmos parametros
+# criticos que aplicado sobre os valores iniciais da aba.
+CRITICOS = ["compliance", "nplc", "passo", "atraso", "faixa_i", "medir_v", "V_read", "t_read", "media_read",
+            "nplc_read", "base", "nplc_pulso", "n_leitura_imediata", "leitura_precisao", "w", "prep_passo",
+            "prep_atraso", "t_on", "media", "entre", "V_leitura", "n_amostras", "intervalo", "nplc_leitura",
+            "parar_ruptura", "guardar_curvas", "periodo", "auto_corrigir"]
+
+
+def absurda(aba):
+    c = {}
+    for k, v in esp.PADROES[aba].items():
+        if isinstance(v, bool):
+            c[k] = not v
+        elif k == "faixa_i":
+            c[k] = "1"
+        elif k == "entre":
+            c[k] = "flutuante (HIMP)"
+        elif isinstance(v, (int, float)):
+            c[k] = 0.9 if k == "compliance" else 7.77
+        else:
+            c[k] = v
+    return c
+
+
+n_ok = n_tot = 0
+for aba, presets in esp.PRESETS.items():
+    for nome, pr in presets.items():
+        n_tot += 1
+        try:
+            base = dict(esp.campos_completos(aba)); base.update(absurda(aba)); base.update(pr)
+            p_abs = esp.CONVERSORES[aba](base)
+            p_ref = esp.CONVERSORES[aba](esp.campos_completos(aba, nome))
+        except ValueError as e:
+            checar(False, f"[{aba}] {nome}: {e}")
+            continue
+        dif = [k for k in CRITICOS if k in p_ref and p_abs.get(k) != p_ref.get(k)]
+        if dif:
+            checar(False, f"[{aba}] {nome}: herda da tela {dif}")
+        else:
+            n_ok += 1
+checar(n_ok == n_tot, f"{n_ok}/{n_tot} presets sem campo critico herdado")
+c = esp.campos_completos("AbaIV", "G04-E1 pad virgem 0>+1>0 V (p1V)")
+p = esp.parametros("AbaIV", c)
+checar(p["compliance"] == 0.01 and p["etapa"] == "G04-E1" and p["param"] == "p1V", "E1 p1V: 10 mA, etapa e parametro")
+checar(esp.aba_do_preset("G10-P2 larguras a +7 V (ref. pulsos)") == "AbaPulsos", "aba_do_preset")
+c = esp.campos_completos("AbaSinapse", "G11-S1 LTP/LTD 50x(+7 V) / 50x(-3,5 V), 10 ciclos", campos={"w": 5})
+checar(abs(esp.parametros("AbaSinapse", c)["w"] - 0.005) < 1e-12, "campo explicito (w = 5 ms) prevalece sobre o preset")
+
+print("== 2. Gravacao fora da interface (arquivos.gravar_arquivo) ==")
+m, tr, k = novo_motor()
+ARQS.clear()
+m.exp_iv(dict(vertices=[0, 1, 0], passo=0.1, atraso=0.05, nplc=0.1, compliance=0.01, n_lacos=1, etapa="G04-E1", param="p1V"))
+raiz = tempfile.mkdtemp(prefix="openiv_t13_")
+os.makedirs(os.path.join(raiz, "20_IV"))
+meta = {"amostra": "PS551-0h", "pad": "9P9", "grupo": "A", "sessao": "S099", "inicio": datetime.now(),
+        "operador": "teste", "instrumento": "sim", "luz": "escuro", "T_amb_C": "", "UR_pct": "", "observacao": "",
+        "raiz": raiz, "extra_cabecalho": {"coletanea": "A", "etapa_coletanea": "E1-p1V"}}
+c = fa.gravar_arquivo(ARQS[-1], meta, k, VERSAO_COMPLETA)
+txt = open(c, encoding="utf-8").read()
+checar(os.path.join("20_IV", "dados", "PS551-0h") in c, "pasta da tecnica")
+checar("# coletanea: A" in txt and "# etapa_coletanea: E1-p1V" in txt, "campos extras no cabecalho")
+checar(abs(fa.dose_acumulada(raiz, "PS551-0h", "9P9")[0] - ARQS[-1].resumo["dose_Q_C"]) < 1e-15, "livro de dose")
+meta2 = dict(meta, pasta=os.path.join(raiz, "01_Gestao", "Calibracoes", "x"))
+c2 = fa.gravar_arquivo(ARQS[-1], meta2, k, VERSAO_COMPLETA)
+checar(os.path.dirname(c2) == meta2["pasta"], "meta['pasta'] substitui a pasta de destino")
+
+print("== 3. Falhas injetaveis no simulador ==")
+pe1 = dict(vertices=[0, 1, 0], passo=0.1, atraso=0.05, nplc=0.1, compliance=0.01, n_lacos=1, etapa="G04-E1", param="p1V")
+for falha, teste in (("curto", lambda a: max(abs(l["I_A"]) for l in a.linhas) >= 0.0099),
+                     ("aberto", lambda a: max(abs(l["I_A"]) for l in a.linhas) < 1e-9),
+                     ("fonte_presa", lambda a: len(an.fonte_presa([l["V_set_V"] for l in a.linhas], [l["V_med_V"] for l in a.linhas],
+                                                                  [l["compliance_flag"] for l in a.linhas])) > 0)):
+    m, tr, k = novo_motor(falha=falha)
+    ARQS.clear()
+    m.exp_iv(dict(pe1))
+    checar(teste(ARQS[-1]), f"falha '{falha}' aparece nos dados")
+m, tr, k = novo_motor()
+ARQS.clear(); m.exp_iv(dict(pe1))
+a = ARQS[-1]
+checar(not an.fonte_presa([l["V_set_V"] for l in a.linhas], [l["V_med_V"] for l in a.linhas],
+                          [l["compliance_flag"] for l in a.linhas]), "sem falha: nenhum ponto de fonte presa")
+m, tr, k = novo_motor(falha="comunicacao")
+try:
+    m.exp_iv(dict(pe1)); checar(False, "queda de comunicacao deveria levantar erro")
+except ErroInstrumento:
+    checar(True, "queda de comunicacao -> ErroInstrumento")
+
+print("== 4. Ciclos em etapas (ciclo_inicial / fp_inicial) ==")
+m, tr, k = novo_motor()
+pc = dict(modo="Pulsado", N=4, Vp_set=7, Vp_reset=-3.5, w=0.005, V_read=1, t_read=0.2, media_read=0.1, nplc_read=1,
+          compliance=0.01, bloco=4, parar_ruptura=True, fp_cada=4, fp_w=0.05, fp_Vset=7, fp_Vreset=-3.5,
+          fp_t_read=0.3, fp_media=0.1, etapa="G08-C2")
+ARQS.clear(); m.exp_ciclos(dict(pc))
+ARQS2 = list(ARQS); ARQS.clear()
+m.exp_ciclos(dict(pc, ciclo_inicial=4, fp_inicial=False))
+checar([a.param for a in ARQS2] == ["B1", "B1-FP"] and [a.param for a in ARQS] == ["B2", "B2-FP"],
+       f"blocos B1 e depois B2: {[a.param for a in ARQS2]} / {[a.param for a in ARQS]}")
+checar([l["ciclo"] for l in ARQS[0].linhas] == [5, 6, 7, 8], "numeracao continua (5..8)")
+checar(sorted({l["ciclo"] for l in ARQS[1].linhas}) == [8], "sem F-P inicial repetida na 2a etapa")
+m, tr, k = novo_motor(falha="ruptura", falha_apos_s=0)
+ARQS.clear(); m.exp_ciclos(dict(pc, N=20, bloco=100, fp_cada=0))
+checar(len(ARQS[0].linhas) == 1, f"ruptura: endurance para no 1o ciclo ({len(ARQS[0].linhas)} ciclo)")
+
+print("== 5. Referencia antes do preparo (G11-S4 com RESET entre trens) ==")
+m, tr, k = novo_motor()
+ARQS.clear()
+m.exp_retencao(dict(preparo="pulsos", prep_V=7, prep_w=0.05, prep_n=5, V_read=1, t_on=0.2, media=0.1, nplc=1,
+                    compliance=0.01, tempos=[0.5, 1], entre="0V", etapa="G11-S4", param="N5",
+                    reset_ref=parse_ref("P -3.5 50 3")))
+checar(ARQS[-1].meta.get("reset_ref") == "P -3.5 50 3", f"cabecalho guarda a referencia: {ARQS[-1].meta.get('reset_ref')}")
+checar(len(ARQS[-1].linhas) == 2, "leituras feitas")
+
+print("== 6. Valores derivados ==")
+checar(an.serie_compliance(0.166e-3) == [1.7e-05, 3.3e-05, 5e-05, 8.3e-05, 0.00012], "serie do G05-M2 (exemplo do guia, 10P3)")
+V = np.r_[np.arange(0, 10.01, 0.1), np.arange(9.9, -0.01, -0.1)]
+I = 1e-4 * V
+checar(abs(an.i_plat(V, I) - 8e-4) < 1e-9, "I_plat na ida a +8 V")
+lin = []
+for w, d in ((1, 0.1), (2, 0.3), (5, 0.6), (10, 0.8), (50, 1.0), (100, 1.1)):
+    lin += [{"serie": f"w{w}ms", "n": 0, "w_nominal_ms": 0, "I_read_A": 1e-6},
+            {"serie": f"w{w}ms", "n": 1, "w_nominal_ms": w, "I_read_A": 1e-6 + d * 1e-6}]
+wop, rel = an.w_op(lin)
+checar(wop == 5.0, f"w_op = menor largura com >= 50 % da variacao a 50 ms: {wop} ms")
+m, tr, k = novo_motor()
+ARQS.clear()
+m.exp_pulsos(dict(modo="Matriz RESET", amplitudes=[-2, -4], larguras=[0.005, 0.02], n_pulsos=2, n_prep=3, repeticoes=1,
+                  V_set=7, w_set=0.05, aleatorio=True, reset_ref=None, V_read=1.0, t_read=0.2, media_read=0.1, nplc_read=1,
+                  base=0.0, nplc_pulso=0.01, compliance=0.01, periodo=0, etapa="G10-P5", param="MAPA"))
+sug, tab = an.mapa_reset(ARQS[-1].linhas)
+checar(len(tab) == 4 and all("apagada" in d for d in tab.values()), f"mapa do RESET: 4 combinacoes, sugestao {sug}")
+checar(an.saltos([0.5, 0.6, 0.7], [1e-6, 1e-6, 5e-6]) == [(0.7, 1e-6, 5e-6)], "salto abrupto > 3x")
+
+print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
+sys.exit(1 if FALHAS else 0)
