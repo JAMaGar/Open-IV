@@ -177,7 +177,19 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.3.0 (11/12/2026)
+## 7. Mudanças da versão 1.3.1 (14/12/2026): correção da faixa de corrente nos pulsos
+
+**Defeito (presente desde a 1.1):** depois de uma leitura em faixa AUTO, o 2400 fica na faixa escolhida pelo autorange (ex.: 1 µA). O pulso seguinte mandava só `:SENS:CURR:RANG:AUTO OFF`, porque o cache achava que a faixa fixa (= compliance) já estava programada. O 2400 continuava na faixa de 1 µA e **limitava a corrente do pulso a 1,05 µA** ("range compliance"), reduzindo a tensão aplicada. O `compliance_flag` não acusava, porque esse limite usa o bit 16 da palavra de status, e não o bit 3.
+- **Sinal nos dados:** `I_write_A` exatamente igual a ±1,05 × uma década (1,05e-6, 1,05e-5...) em pulsos de amplitudes diferentes.
+- **Afetados:** pulsos precedidos de leitura em AUTO (abas Pulsos, Sinapse, Ciclos pulsados, F-P), sempre que a corrente do pulso passava do fundo da faixa deixada pelo autorange. Em 14-12-2026: FP_rec e G10-P5 do 10P1.
+
+**Correção:**
+- `keithley.config_fonte_v`/`config_fonte_i`: ao ligar o autorange, o valor da faixa sai do cache e a faixa fixa é sempre reenviada.
+- O bit 16 (range compliance) passa a contar como `compliance_flag`, e o resultado ganha `range_compliance`.
+- `simulador.py`: imita a faixa de medida do 2400 (autorange, faixa congelada com AUTO OFF, limite no fundo de escala com o bit 16).
+- `teste_1_3.py` (grupo 7) reproduzia o defeito e agora passa.
+
+## 7.0 Mudanças da versão 1.3.0 (11/12/2026)
 
 Motivação: permitir que o **Autonomous-IV** (pasta `Autonomus-IV`) execute a coletânea inteira de um pad usando este mesmo pacote, sem duplicar código. O comportamento da interface não mudou (verificado: os 72 presets antigos dão parâmetros idênticos e os arquivos gravados são idênticos byte a byte).
 

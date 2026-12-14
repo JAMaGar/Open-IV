@@ -168,5 +168,25 @@ sug, tab = an.mapa_reset(ARQS[-1].linhas)
 checar(len(tab) == 4 and all("apagada" in d for d in tab.values()), f"mapa do RESET: 4 combinacoes, sugestao {sug}")
 checar(an.saltos([0.5, 0.6, 0.7], [1e-6, 1e-6, 5e-6]) == [(0.7, 1e-6, 5e-6)], "salto abrupto > 3x")
 
+print("== 7. Faixa de corrente: pulso depois de leitura em AUTO (defeito de 14-12-2026) ==")
+# A leitura em AUTO deixava o 2400 na faixa de 1 uA; o pulso seguinte mandava RANG:AUTO OFF mas nao
+# reenviava RANG (cache): o pulso ficava limitado em 1,05 uA (range compliance), sem a tensao pedida.
+tr = SimTransporte("resistor", baud=57600, tempo_real=False); tr.open()
+tr.dev.R = 2e5                                    # 1 V -> 5 uA (leitura); 7 V -> 35 uA (pulso)
+k = Keithley2400(); k.conectar(tr, 57600)
+m = Motor(Contexto(k, log=lambda m_, t_="info": None))
+m.iniciar()
+Iw = []
+for j in range(3):
+    m.ler(0.15, 0.2, 0.1, 1, 0.01)                # leitura pequena (~0,75 uA): autorange vai para 1 uA
+    P = m.pulso(7.0, 0.01, compliance=0.01)
+    Iw.append(P["I_pulso"])
+m.finalizar()
+checar(all(abs(x - 3.5e-5) / 3.5e-5 < 0.02 for x in Iw), f"pulsos com a corrente certa (35 uA): {[f'{x:.3g}' for x in Iw]}")
+k.config_fonte_v(0.01, 1, 1e-6); k.saida(True)
+rr = k.executar_lista([7.0], 0.0)
+checar(bool(rr["compliance"][0]), "range compliance (bit 16) conta como compliance_flag")
+k.fim_medida()
+
 print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
 sys.exit(1 if FALHAS else 0)

@@ -25,6 +25,7 @@ import time
 
 import numpy as np
 
+STAT_RANGE_COMPLIANCE = 1 << 16
 STAT_COMPLIANCE = 1 << 3        # bit 3 da palavra de status: compliance real
 OVERFLOW = 9.0e37               # o 2400 devolve +9.91E37 em overflow
 MAX_PONTOS_LISTA = 2500
@@ -448,6 +449,10 @@ class Keithley2400:
         self.set(":SENS:CURR:PROT", float(compliance))
         if isinstance(faixa_i, str) and faixa_i.upper() == "AUTO":
             self.set(":SENS:CURR:RANG:AUTO", "ON")
+            # o autorange muda a faixa no 2400: o valor guardado deixa de valer. Sem isto, a proxima
+            # configuracao com faixa fixa mandava so RANG:AUTO OFF e o 2400 ficava na faixa deixada pelo
+            # autorange (ex.: 1 uA apos uma leitura), limitando o pulso a 1,05 uA (defeito de 14-12-2026).
+            self._cache.pop(":SENS:CURR:RANG", None)
         else:
             self.set(":SENS:CURR:RANG:AUTO", "OFF")
             self.set(":SENS:CURR:RANG", float(faixa_i))
@@ -491,6 +496,7 @@ class Keithley2400:
         self.set(":SENS:VOLT:PROT", float(limite_v))
         if isinstance(faixa_v, str) and faixa_v.upper() == "AUTO":
             self.set(":SENS:VOLT:RANG:AUTO", "ON")
+            self._cache.pop(":SENS:VOLT:RANG", None)     # idem para a faixa de tensao
         else:
             self.set(":SENS:VOLT:RANG:AUTO", "OFF")
             self.set(":SENS:VOLT:RANG", float(faixa_v))
@@ -532,7 +538,9 @@ class Keithley2400:
             out["I"] = None
         st = np.nan_to_num(st).astype(np.int64)
         out["stat"] = st
-        out["compliance"] = (st & STAT_COMPLIANCE) != 0
+        # bit 3 = compliance; bit 16 = range compliance (faixa fixa estourada: o 2400 limita no fundo de escala)
+        out["compliance"] = (st & (STAT_COMPLIANCE | STAT_RANGE_COMPLIANCE)) != 0
+        out["range_compliance"] = (st & STAT_RANGE_COMPLIANCE) != 0
         return out
 
     def _enviar_lista(self, func, valores, verificar=True):

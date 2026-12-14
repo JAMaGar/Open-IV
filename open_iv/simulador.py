@@ -327,6 +327,7 @@ class SimTransporte:
             "iprot": 1.05e-4, "vprot": 21.0, "elems": ["VOLT", "CURR", "TIME", "STAT"],
             "saida": False, "display": True, "funcs": ["CURR"], "t0": 0.0,
             "vrang": None, "swe_rang": "BEST",   # faixa da fonte (None = AUTO) e :SOUR:SWE:RANG
+            "irang": 1.05e-4, "irang_auto": True,  # faixa de medida de corrente (como no 2400 real, ver _ler_lista)
         }
         self.erros.clear() if hasattr(self, "erros") else None
 
@@ -425,6 +426,12 @@ class SimTransporte:
             s["tcoun"] = int(num())
         elif h.endswith(":NPLC"):
             s["nplc"] = num()
+        elif h == ":SENS:CURR:RANG:AUTO":
+            s["irang_auto"] = arg in ("ON", "1")      # OFF: a faixa fica onde o autorange a deixou
+        elif h in (":SENS:CURR:RANG", ":SENS:CURR:RANG:UPP"):
+            v = abs(num())
+            s["irang"] = next((r for r in (1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0) if v <= r * 1.0001), 1.0)
+            s["irang_auto"] = False
         elif h == ":SENS:CURR:PROT":
             s["iprot"] = num()
         elif h == ":SENS:VOLT:PROT":
@@ -493,6 +500,11 @@ class SimTransporte:
                 if abs(i) > s["iprot"]:
                     i = math.copysign(s["iprot"], i)
                     stat |= 8
+                if s["irang_auto"]:              # autorange: a faixa acompanha a corrente medida
+                    s["irang"] = next((r for r in (1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0) if abs(i) <= r * 1.05), 1.0)
+                elif abs(i) > 1.05 * s["irang"]:  # faixa fixa: o 2400 limita no fundo de escala (range compliance)
+                    i = math.copysign(1.05 * s["irang"], i)
+                    stat |= 1 << 16
                 v = lv
                 if falha == "fonte_presa":
                     v, i, stat = -0.91, -10.5e-6, 0
