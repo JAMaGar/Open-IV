@@ -199,5 +199,10 @@ rr = k.executar_lista([7.0], 0.0)
 checar(bool(rr["compliance"][0]), "range compliance (bit 16) conta como compliance_flag")
 k.fim_medida()
 
+print("== 8. Preset P6 (busca do RESET) ==")
+pp6 = esp.parametros("AbaPulsos", esp.campos_completos("AbaPulsos", "G10-P6 busca do RESET (V x largura, leitura +2 V)"))
+checar(pp6["V_read"] == 2.0 and pp6["reset_ref"]["V"] == -5.0 and pp6["n_prep"] == 10 and len(pp6["amplitudes"]) == 5 and pp6["compliance"] == 0.01,
+       "P6: leitura +2 V, referencia -5 V/20 ms, 10 SET de preparo, grade 5 x 5, 10 mA")
+
 print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
 sys.exit(1 if FALHAS else 0)

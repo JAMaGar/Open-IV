@@ -207,7 +207,7 @@ def w_op(linhas, frac=0.5, w_ref_ms=50.0):
     return (min(ok) if ok else float("nan")), rel
 
 
-def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9):
+def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9, por_carga=False):
     """
     G10-P5 (Matriz RESET). Para cada serie (V_reset, largura, repeticao), na ordem executada:
       I_ini     leitura inicial da serie (antes dos SET de preparo)
@@ -230,12 +230,15 @@ def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9):
             continue
         ser.append({"V": float(rst[0]["V_write_V"]), "w": float(rst[0]["w_nominal_ms"]),
                     "I_ini": abs(float(ini[0]["I_read_A"])) if ini else float("nan"),
-                    "I_LRS": abs(float(prep[-1]["I_read_A"])), "I_fim": abs(float(rst[-1]["I_read_A"]))})
+                    "I_LRS": abs(float(prep[-1]["I_read_A"])), "I_fim": abs(float(rst[-1]["I_read_A"])),
+                    "carga": float(sum(abs(float(l.get("I_write_A") or 0)) * float(l.get("w_calibrada_ms") or 0) * 1e-3 for l in rst
+                                       if str(l.get("I_write_A")) not in ("nan", "")))})
     if not ser:
         return None, {}
     med = float(np.median([s["I_LRS"] for s in ser]))
     for j, s in enumerate(ser):
         ganho = s["I_LRS"] - s["I_ini"]
+        s["carga"] = s.get("carga", 0.0)
         s["apagada"] = (s["I_LRS"] - s["I_fim"]) / ganho if np.isfinite(ganho) and ganho > 0 else float("nan")
         s["lrs_seg"] = ser[j + 1]["I_LRS"] / med if j + 1 < len(ser) and med else float("nan")
     tab = {}
@@ -247,10 +250,12 @@ def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9):
         ap = [x["apagada"] for x in lst if np.isfinite(x["apagada"])]
         out[chave] = {"apagada": float(np.mean(ap)) if ap else float("nan"),
                       "apagada_min": float(min(ap)) if ap else float("nan"),
-                      "lrs_seg_min": float(min(seg)) if seg else float("nan"), "n": len(lst)}
+                      "lrs_seg_min": float(min(seg)) if seg else float("nan"), "n": len(lst),
+                      "carga_C": float(np.mean([x["carga"] for x in lst]))}
     ok = [c for c, d in out.items() if np.isfinite(d["apagada_min"]) and d["apagada_min"] >= frac_min
           and (not np.isfinite(d["lrs_seg_min"]) or d["lrs_seg_min"] >= lrs_min)]
-    sug = min(ok, key=lambda c: (abs(c[0]), c[1])) if ok else None
+    chave = (lambda c: (out[c]["carga_C"], abs(c[0]), c[1])) if por_carga else (lambda c: (abs(c[0]), c[1]))
+    sug = min(ok, key=chave) if ok else None
     return sug, out
 
 

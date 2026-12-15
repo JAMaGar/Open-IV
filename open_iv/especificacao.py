@@ -217,6 +217,9 @@ PRESETS["AbaIV"].update({
     "Calibracao: ponta suspensa 0>+1>0 V (open)": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="open", param="p1V", atrasos=""),
 })
 PRESETS["AbaPulsos"].update({
+    # P6 (15-12-2026): busca do RESET otimo. Referencia HRS por serie (1 pulso -5 V/20 ms), preparo de 10 SET
+    # +7 V/50 ms, leitura a +2 V (janela maior; nao altera o estado), grade V x largura.
+    "G10-P6 busca do RESET (V x largura, leitura +2 V)": dict(modo="Matriz RESET", amplitudes="-3, -3.5, -4, -4.5, -5", larguras="2, 5, 10, 20, 50", n_pulsos=3, n_prep=10, repeticoes=2, V_set=7, w_set=50, aleatorio=True, reset_ref="P -5 20 1", V_read=2, t_read=1, media_read=0.5, etapa="G10-P6", param="BUSCA-RESET"),
     # F-P (decisao de 14-12-2026): a 1a F-P do pad usa o preset 'G10-FP impressao digital' (SET primeiro nos 3 pares,
     # porque a 1a polarizacao negativa ja muda o dispositivo); as F-P seguintes, este (RESET primeiro, como no G08).
     "G10-FP impressao digital seguinte (3x -3,5/+7 V, RESET primeiro)": dict(modo="Alternado", V_set=-3.5, V_reset=7, w_set=50, w_reset=50, n_pulsos=6, reset_ref="", V_read=1, t_read=1, media_read=0.5, aleatorio=False, etapa="G10-FP", param="FP"),
