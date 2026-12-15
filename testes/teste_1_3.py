@@ -204,5 +204,9 @@ pp6 = esp.parametros("AbaPulsos", esp.campos_completos("AbaPulsos", "G10-P6 busc
 checar(pp6["V_read"] == 2.0 and pp6["reset_ref"]["V"] == -5.0 and pp6["n_prep"] == 10 and len(pp6["amplitudes"]) == 5 and pp6["compliance"] == 0.01,
        "P6: leitura +2 V, referencia -5 V/20 ms, 10 SET de preparo, grade 5 x 5, 10 mA")
 
+print("== 9. Preset P7 (RESET forte e curto) ==")
+pp7 = esp.parametros("AbaPulsos", esp.campos_completos("AbaPulsos", "G10-P7 RESET forte e curto (-5,5..-7 V, 1..10 ms, leitura +2 V)"))
+checar(pp7["amplitudes"] == [-5.5, -6.0, -6.5, -7.0] and max(pp7["larguras"]) <= 0.01 and pp7["V_read"] == 2.0, "P7: -5,5..-7 V, larguras <= 10 ms, leitura +2 V")
+
 print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
 sys.exit(1 if FALHAS else 0)

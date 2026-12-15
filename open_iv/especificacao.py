@@ -217,6 +217,8 @@ PRESETS["AbaIV"].update({
     "Calibracao: ponta suspensa 0>+1>0 V (open)": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="open", param="p1V", atrasos=""),
 })
 PRESETS["AbaPulsos"].update({
+    # P7 (15-12-2026): RESET acima de |5 V| com pulsos curtos (<20 ms) para limitar a dose. Mesma estrutura do P6.
+    "G10-P7 RESET forte e curto (-5,5..-7 V, 1..10 ms, leitura +2 V)": dict(modo="Matriz RESET", amplitudes="-5.5, -6, -6.5, -7", larguras="1, 2, 5, 10", n_pulsos=3, n_prep=10, repeticoes=2, V_set=7, w_set=50, aleatorio=True, reset_ref="P -5 20 1", V_read=2, t_read=1, media_read=0.5, etapa="G10-P7", param="RESET-FORTE"),
     # P6 (15-12-2026): busca do RESET otimo. Referencia HRS por serie (1 pulso -5 V/20 ms), preparo de 10 SET
     # +7 V/50 ms, leitura a +2 V (janela maior; nao altera o estado), grade V x largura.
     "G10-P6 busca do RESET (V x largura, leitura +2 V)": dict(modo="Matriz RESET", amplitudes="-3, -3.5, -4, -4.5, -5", larguras="2, 5, 10, 20, 50", n_pulsos=3, n_prep=10, repeticoes=2, V_set=7, w_set=50, aleatorio=True, reset_ref="P -5 20 1", V_read=2, t_read=1, media_read=0.5, etapa="G10-P6", param="BUSCA-RESET"),
