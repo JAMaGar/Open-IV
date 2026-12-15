@@ -177,7 +177,12 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.3.1 (14/12/2026): correção da faixa de corrente nos pulsos
+## 7. Mudanças da versão 1.3.2 (14/12/2026): mapa do RESET (G10-P5)
+
+- `analise.mapa_reset`: a **fração apagada** passa a ser medida sobre o **ganho do SET**, (I_LRS − I_fim)/(I_LRS − I_inicial). Antes era 1 − I_fim/I_LRS, sobre a corrente total, dominada pela condução de base. Na leitura a +1 V o SET acrescenta só ~5–10 %, e a fração nunca chegava a 50 % (10P1, 14-12-2026). Valores > 100 % significam que o RESET apagou abaixo do estado inicial da série.
+- A sugestão exige ≥ 50 % em **todas** as repetições (a dispersão entre repetições é grande) e LRS seguinte ≥ 90 %.
+
+## 7.0.1 Mudanças da versão 1.3.1 (14/12/2026): correção da faixa de corrente nos pulsos
 
 **Defeito (presente desde a 1.1):** depois de uma leitura em faixa AUTO, o 2400 fica na faixa escolhida pelo autorange (ex.: 1 µA). O pulso seguinte mandava só `:SENS:CURR:RANG:AUTO OFF`, porque o cache achava que a faixa fixa (= compliance) já estava programada. O 2400 continuava na faixa de 1 µA e **limitava a corrente do pulso a 1,05 µA** ("range compliance"), reduzindo a tensão aplicada. O `compliance_flag` não acusava, porque esse limite usa o bit 16 da palavra de status, e não o bit 3.
 - **Sinal nos dados:** `I_write_A` exatamente igual a ±1,05 × uma década (1,05e-6, 1,05e-5...) em pulsos de amplitudes diferentes.

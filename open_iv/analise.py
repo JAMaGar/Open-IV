@@ -210,27 +210,33 @@ def w_op(linhas, frac=0.5, w_ref_ms=50.0):
 def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9):
     """
     G10-P5 (Matriz RESET). Para cada serie (V_reset, largura, repeticao), na ordem executada:
+      I_ini     leitura inicial da serie (antes dos SET de preparo)
       I_LRS     leitura apos o ultimo SET de preparo
       I_fim     leitura apos o ultimo RESET
-      apagada   fracao apagada = 1 - I_fim / I_LRS
+      apagada   fracao apagada DO GANHO DO SET = (I_LRS - I_fim) / (I_LRS - I_ini)
+                (1,3.2: antes era 1 - I_fim/I_LRS, dominada pela conducao de base: na leitura a +1 V o SET
+                acrescenta so ~5-10 % a corrente e a fracao nunca chegava a 50 %; > 1 = apaga abaixo do inicio)
       lrs_seg   I_LRS da serie seguinte / mediana dos I_LRS (o RESET nao prejudicou o SET seguinte)
-    Por combinacao (V, w): medias de 'apagada' e minimo de 'lrs_seg' entre as repeticoes.
-    Sugestao: o menor par (|V|, w) com apagada >= frac_min e lrs_seg >= lrs_min.
+    Por combinacao (V, w): media e minimo de 'apagada' entre as repeticoes e minimo de 'lrs_seg'.
+    Sugestao: o menor par (|V|, w) com apagada >= frac_min em TODAS as repeticoes e lrs_seg >= lrs_min.
     Retorna (sugestao (V, w_ms) ou None, tabela {(V, w_ms): {...}}).
     """
     ser = []
     for nome, sub in _series(linhas).items():
+        ini = [l for l in sub if int(float(l.get("n", 0) or 0)) == 0]
         prep = [l for l in sub if l.get("fase") == "SET_prep"]
         rst = [l for l in sub if l.get("fase") == "RESET"]
         if not prep or not rst:
             continue
         ser.append({"V": float(rst[0]["V_write_V"]), "w": float(rst[0]["w_nominal_ms"]),
+                    "I_ini": abs(float(ini[0]["I_read_A"])) if ini else float("nan"),
                     "I_LRS": abs(float(prep[-1]["I_read_A"])), "I_fim": abs(float(rst[-1]["I_read_A"]))})
     if not ser:
         return None, {}
     med = float(np.median([s["I_LRS"] for s in ser]))
     for j, s in enumerate(ser):
-        s["apagada"] = 1 - s["I_fim"] / s["I_LRS"] if s["I_LRS"] else float("nan")
+        ganho = s["I_LRS"] - s["I_ini"]
+        s["apagada"] = (s["I_LRS"] - s["I_fim"]) / ganho if np.isfinite(ganho) and ganho > 0 else float("nan")
         s["lrs_seg"] = ser[j + 1]["I_LRS"] / med if j + 1 < len(ser) and med else float("nan")
     tab = {}
     for s in ser:
@@ -238,9 +244,12 @@ def mapa_reset(linhas, frac_min=0.5, lrs_min=0.9):
     out = {}
     for chave, lst in tab.items():
         seg = [x["lrs_seg"] for x in lst if np.isfinite(x["lrs_seg"])]
-        out[chave] = {"apagada": float(np.nanmean([x["apagada"] for x in lst])),
+        ap = [x["apagada"] for x in lst if np.isfinite(x["apagada"])]
+        out[chave] = {"apagada": float(np.mean(ap)) if ap else float("nan"),
+                      "apagada_min": float(min(ap)) if ap else float("nan"),
                       "lrs_seg_min": float(min(seg)) if seg else float("nan"), "n": len(lst)}
-    ok = [c for c, d in out.items() if d["apagada"] >= frac_min and (not np.isfinite(d["lrs_seg_min"]) or d["lrs_seg_min"] >= lrs_min)]
+    ok = [c for c, d in out.items() if np.isfinite(d["apagada_min"]) and d["apagada_min"] >= frac_min
+          and (not np.isfinite(d["lrs_seg_min"]) or d["lrs_seg_min"] >= lrs_min)]
     sug = min(ok, key=lambda c: (abs(c[0]), c[1])) if ok else None
     return sug, out
 

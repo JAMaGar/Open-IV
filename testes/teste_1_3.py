@@ -167,6 +167,17 @@ m.exp_pulsos(dict(modo="Matriz RESET", amplitudes=[-2, -4], larguras=[0.005, 0.0
 sug, tab = an.mapa_reset(ARQS[-1].linhas)
 checar(len(tab) == 4 and all("apagada" in d for d in tab.values()), f"mapa do RESET: 4 combinacoes, sugestao {sug}")
 checar(an.saltos([0.5, 0.6, 0.7], [1e-6, 1e-6, 5e-6]) == [(0.7, 1e-6, 5e-6)], "salto abrupto > 3x")
+# 1.3.2: fracao apagada sobre o GANHO do SET (base 3 uA; SET +0,2 uA; RESET apaga 0,05 ou 0,15 uA)
+lin = []
+for V, apaga, reps in ((-2.0, 0.05e-6, 2), (-3.5, 0.15e-6, 2)):
+    for r in range(reps):
+        s = f"{V}_{r}"
+        lin += [{"serie": s, "n": 0, "I_read_A": 3.0e-6},
+                {"serie": s, "n": 1, "fase": "SET_prep", "V_write_V": 7, "w_nominal_ms": 50, "I_read_A": 3.2e-6},
+                {"serie": s, "n": 2, "fase": "RESET", "V_write_V": V, "w_nominal_ms": 20, "I_read_A": 3.2e-6 - apaga}]
+sug, tab = an.mapa_reset(lin)
+checar(sug == (-3.5, 20.0) and abs(tab[(-2.0, 20.0)]["apagada"] - 0.25) < 1e-9 and abs(tab[(-3.5, 20.0)]["apagada"] - 0.75) < 1e-9,
+       f"mapa do RESET: fracao do ganho do SET (25 % / 75 %), sugestao {sug}")
 
 print("== 7. Faixa de corrente: pulso depois de leitura em AUTO (defeito de 14-12-2026) ==")
 # A leitura em AUTO deixava o 2400 na faixa de 1 uA; o pulso seguinte mandava RANG:AUTO OFF mas nao
