@@ -274,6 +274,8 @@ class AbaSinapse(AbaMedida):
                                         dica="Vertices (ex.: 0, -5, 0) ou trem de pulsos 'P <V> <largura_ms> <n>'."))
         self.add(pf, "aleatorio", Marca(pf, "Ordem sorteada dos dt", True))
         self.add(pf, "w", Campo(pf, "Largura dos pulsos", 50, "ms"))
+        self.add(pf, "w_dep", Campo(pf, "Largura da depressao (0 = igual)", 0, "ms",
+                                    dica="LTP/LTD: largura propria dos pulsos de depressao (ex.: 1 ms a -4,5 V)."))
         _campos_pulso_comuns(self, pf)
         _campos_leitura_pulso(self, pf)
 

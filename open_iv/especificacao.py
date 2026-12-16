@@ -105,7 +105,7 @@ PADROES = {
                       **_PULSO, **_LEITURA_PULSO),
     "AbaSinapse": dict(modo="LTP/LTD", n_pot=50, V_pot=7.0, n_dep=50, V_dep=-3.5, ciclos=10, V=6.0,
                        dts="0.1, 0.2, 0.5, 1, 2, 5, 10", reps=5, reset_ref="P -3.5 50 10", aleatorio=True,
-                       w=50, **_PULSO, **_LEITURA_PULSO),
+                       w=50, w_dep=0, **_PULSO, **_LEITURA_PULSO),
     "AbaCiclos": dict(modo="DC", N=500, v_set="0, 10, 0", v_reset="0, -5, 0", guardar_curvas=True, **_DC,
                       Vp_set=7.0, Vp_reset=-4.0, w=50, nplc_pulso=0.01, V_read=1.0, t_read=0.2, media_read=0.1,
                       nplc_read=1, bloco=100, parar_ruptura=True, fp_cada=0, fp_Vset=7.0, fp_Vreset=-3.5, fp_w=50),
@@ -217,9 +217,9 @@ PRESETS["AbaIV"].update({
     "Calibracao: ponta suspensa 0>+1>0 V (open)": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="open", param="p1V", atrasos=""),
 })
 PRESETS["AbaPulsos"].update({
-    # F-P v2 (16-12-2026, investigacao 10P3/13P5): SET +7 V/200 ms; RESET em trem 3 x -6 V/1 ms; leitura +2 V, 1 s apos o pulso
-    "G10-FP v2 1a do pad (SET +7 V/200 ms; RESET 3x -6 V/1 ms; leitura +2 V)": dict(modo="Alternado", V_set=7, w_set=200, n_set=1, V_reset=-6, w_reset=1, n_reset=3, n_pulsos=6, reset_ref="", V_read=2, t_read=1, media_read=0.5, atraso_leitura=1, aleatorio=False, etapa="G10-FP", param="FP"),
-    "G10-FP v2 seguinte (RESET 3x -6 V/1 ms primeiro; SET +7 V/200 ms)": dict(modo="Alternado", V_set=-6, w_set=1, n_set=3, V_reset=7, w_reset=200, n_reset=1, n_pulsos=6, reset_ref="", V_read=2, t_read=1, media_read=0.5, atraso_leitura=1, aleatorio=False, etapa="G10-FP", param="FP"),
+    # F-P v2 (16-12-2026, investigacao 10P3/13P5): SET +7 V/200 ms; RESET em trem 3 x -6 V/1 ms; leitura +2 V (0,5 s), 0,5 s apos o pulso
+    "G10-FP v2 1a do pad (SET +7 V/200 ms; RESET 3x -6 V/1 ms; leitura +2 V)": dict(modo="Alternado", V_set=7, w_set=200, n_set=1, V_reset=-6, w_reset=1, n_reset=3, n_pulsos=6, reset_ref="", V_read=2, t_read=0.5, media_read=0.3, atraso_leitura=0.5, aleatorio=False, etapa="G10-FP", param="FP"),
+    "G10-FP v2 seguinte (RESET 3x -6 V/1 ms primeiro; SET +7 V/200 ms)": dict(modo="Alternado", V_set=-6, w_set=1, n_set=3, V_reset=7, w_reset=200, n_reset=1, n_pulsos=6, reset_ref="", V_read=2, t_read=0.5, media_read=0.3, atraso_leitura=0.5, aleatorio=False, etapa="G10-FP", param="FP"),
     # P7 (15-12-2026): RESET acima de |5 V| com pulsos curtos (<20 ms) para limitar a dose. Mesma estrutura do P6.
     "G10-P7 RESET forte e curto (-5,5..-7 V, 1..10 ms, leitura +2 V)": dict(modo="Matriz RESET", amplitudes="-5.5, -6, -6.5, -7", larguras="1, 2, 5, 10", n_pulsos=3, n_prep=10, repeticoes=2, V_set=7, w_set=50, aleatorio=True, reset_ref="P -5 20 1", V_read=2, t_read=1, media_read=0.5, etapa="G10-P7", param="RESET-FORTE"),
     # P6 (15-12-2026): busca do RESET otimo. Referencia HRS por serie (1 pulso -5 V/20 ms), preparo de 10 SET
@@ -254,7 +254,7 @@ _COMPLETAR = {
     "AbaPulsos": dict(_PULSO, **_LEITURA_PULSO, V_set=7.0, w_set=50, V_reset=-3.5, w_reset=50, w_fixo=50,
                       V_fixo=7.0, aleatorio=True, n_prep=5, repeticoes=1, n_pulsos=10, periodo=0, n_set=1, n_reset=1,
                       atraso_leitura=0),
-    "AbaSinapse": dict(_PULSO, **_LEITURA_PULSO, w=50, reset_ref="P -3.5 50 10", aleatorio=True, ciclos=10,
+    "AbaSinapse": dict(_PULSO, **_LEITURA_PULSO, w=50, w_dep=0, reset_ref="P -3.5 50 10", aleatorio=True, ciclos=10,
                        reps=5, n_pot=50, n_dep=50),
     "AbaCiclos": dict(_DC, guardar_curvas=True, Vp_set=7.0, Vp_reset=-3.5, w=50, nplc_pulso=0.01, V_read=1.0,
                       t_read=0.2, media_read=0.1, nplc_read=1, parar_ruptura=True, fp_cada=0, fp_Vset=7.0,
@@ -335,7 +335,7 @@ def p_sinapse(c):
     p.update(modo=c["modo"], n_pot=int(_val(c["n_pot"])), V_pot=_val(c["V_pot"]), n_dep=int(_val(c["n_dep"])),
              V_dep=_val(c["V_dep"]), ciclos=int(_val(c["ciclos"])), V=_val(c["V"]), dts=_lista(c["dts"]),
              reps=int(_val(c["reps"])), reset_ref=parse_ref(_txt(c["reset_ref"])), aleatorio=_b(c["aleatorio"]),
-             w=_val(c["w"]) / 1e3)
+             w=_val(c["w"]) / 1e3, w_dep=_val(c.get("w_dep", 0)) / 1e3)
     _validar_limites(max(abs(p["V_pot"]), abs(p["V_dep"]), abs(p["V"])), p["compliance"])
     return p
 

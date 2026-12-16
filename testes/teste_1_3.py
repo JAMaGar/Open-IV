@@ -225,8 +225,25 @@ a = ARQS[-1]
 L = [l for l in a.linhas if l["n"] > 0]
 checar(n_lista["n"] == 3 * 1 + 3 * 3, f"3 SET + 3 trens de 3 RESET = 12 pulsos ({n_lista['n']})")
 checar(len(L) == 6 and [l["V_write_V"] for l in L][:2] == [7.0, -6.0], "6 leituras, SET primeiro")
-checar(all(l["atraso_leitura_ms"] >= 990 for l in L), f"leitura >= 1 s apos o pulso (min {min(l['atraso_leitura_ms'] for l in L):.0f} ms)")
+checar(all(l["atraso_leitura_ms"] >= 490 for l in L), f"leitura >= 0,5 s apos o pulso (min {min(l['atraso_leitura_ms'] for l in L):.0f} ms)")
 checar(all(l["V_read_V"] == 2.0 for l in L), "leitura a +2 V")
+
+print("== 11. Sinapse com largura de depressao propria; ciclos com trem de RESET (1.3.6) ==")
+m, tr, k = novo_motor()
+ws = []
+orig = m.pulso
+def reg(V, w, *a_, **k_):
+    ws.append((V, round(w * 1e3, 3)))
+    return orig(V, w, *a_, **k_)
+m.pulso = reg
+ARQS.clear()
+m.exp_sinapse(dict(modo="LTP/LTD", n_pot=2, V_pot=7, n_dep=2, V_dep=-4.5, ciclos=1, w=0.05, w_dep=0.001, V_read=1, t_read=0.2,
+                   media_read=0.1, nplc_read=1, compliance=0.01, etapa="G11-S1", param="t"))
+checar(ws == [(7, 50.0), (7, 50.0), (-4.5, 1.0), (-4.5, 1.0)], f"LTP 50 ms / LTD 1 ms: {ws}")
+ws.clear()
+m.exp_ciclos(dict(modo="Pulsado", N=2, Vp_set=7, Vp_reset=-6, w=0.05, w_reset=0.001, n_reset=3, V_read=2, t_read=0.2, media_read=0.1,
+                  nplc_read=1, compliance=0.01, bloco=100, parar_ruptura=True, fp_cada=0, etapa="G08-C2"))
+checar(ws == [(7, 50.0), (-6, 1.0), (-6, 1.0), (-6, 1.0)] * 2, f"ciclo: 1 SET 50 ms + 3 RESET -6 V/1 ms ({len(ws)} pulsos)")
 
 print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
 sys.exit(1 if FALHAS else 0)

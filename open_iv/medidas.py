@@ -918,10 +918,11 @@ class Motor:
                 tot = int(p["ciclos"]) * (int(p["n_pot"]) + int(p["n_dep"]))
                 n = 0
                 for c in range(1, int(p["ciclos"]) + 1):
+                    w_pd = {"P": p.get("w_pot") or p["w"], "D": p.get("w_dep") or p["w"]}     # larguras proprias (1.3.6)
                     for fase, V, N in (("P", p["V_pot"], int(p["n_pot"])), ("D", p["V_dep"], int(p["n_dep"]))):
                         for j in range(1, N + 1):
                             n += 1
-                            ln, P = self._pulso_leitura(V, p["w"], p, j, {"ciclo": c, "fase": fase})
+                            ln, P = self._pulso_leitura(V, w_pd[fase], p, j, {"ciclo": c, "fase": fase})
                             linhas.append(ln)
                             self.ctx.progresso(n / tot, f"ciclo {c} {fase}{j}")
                             self.ctx.parcial(Arquivo(p["etapa"], "LTP-LTD", _cols(linhas), linhas, {}, {}, "sinapse"))
@@ -1056,7 +1057,10 @@ class Motor:
                 else:
                     PS = self.pulso(p["Vp_set"], p["w"], 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
                     LS = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"])
-                    PR = self.pulso(p["Vp_reset"], p["w"], 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
+                    w_r = p.get("w_reset") or p["w"]                  # RESET com largura e trem proprios (1.3.6)
+                    for _ in range(int(p.get("n_reset", 1) or 1) - 1):
+                        self.pulso(p["Vp_reset"], w_r, 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
+                    PR = self.pulso(p["Vp_reset"], w_r, 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
                     LR = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"])
                     ln["V_set_V"] = p["Vp_set"]; ln["V_reset_V"] = p["Vp_reset"]
                     ln["t_write_real_ms"] = PS["W_real"] * 1e3

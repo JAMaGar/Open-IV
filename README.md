@@ -177,7 +177,13 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.3.5 (16/12/2026): parâmetros de pulso definidos na investigação de 15–16/12
+## 7. Mudanças da versão 1.3.6 (16/12/2026)
+
+- **Sinapse (LTP/LTD):** largura própria da depressão (`w_dep`, aba Sinapse "Largura da depressão"). Uso na campanha: potenciação +7 V / 50 ms, depressão −4,5 V / 1 ms.
+- **Ciclos pulsados:** RESET com largura e trem próprios (`w_reset`, `n_reset`). Uso na campanha: endurance com RESET 3 × (−6 V / 1 ms).
+- **F-P v2:** atraso fixo da leitura de **0,5 s** (era 1 s) e leitura de 0,5 s (média 0,3 s). O atraso natural do motor varia de 0,2 a 0,33 s, e 0,5 s o torna constante. Entre 0,5 e 1 s a relaxação muda a corrente só ~1 %.
+
+## 7.0.0.0 Mudanças da versão 1.3.5 (16/12/2026)
 
 - **Modo Alternado com trens:** `n_set` e `n_reset` (aba Pulsos: "Pulsos por escrita SET/RESET"). Cada escrita aplica N pulsos iguais, e a leitura é feita só depois do último.
 - **Atraso fixo da leitura:** `atraso_leitura` (s, aba Pulsos). A leitura de precisão começa um tempo fixo depois do fim do pulso, porque o estado relaxa com log(t).
