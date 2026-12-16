@@ -208,5 +208,25 @@ print("== 9. Preset P7 (RESET forte e curto) ==")
 pp7 = esp.parametros("AbaPulsos", esp.campos_completos("AbaPulsos", "G10-P7 RESET forte e curto (-5,5..-7 V, 1..10 ms, leitura +2 V)"))
 checar(pp7["amplitudes"] == [-5.5, -6.0, -6.5, -7.0] and max(pp7["larguras"]) <= 0.01 and pp7["V_read"] == 2.0, "P7: -5,5..-7 V, larguras <= 10 ms, leitura +2 V")
 
+print("== 10. F-P v2: trem de RESET e atraso fixo da leitura (16-12-2026) ==")
+tr = SimTransporte("mis", baud=57600, tempo_real=True); tr.open()       # tempo real: a espera aparece nos carimbos
+k = Keithley2400(); k.conectar(tr, 57600)
+m = Motor(Contexto(k, log=lambda m_, t_="info": None, ao_arquivo=lambda a: ARQS.append(a)))
+ARQS.clear()
+pv2 = esp.parametros("AbaPulsos", esp.campos_completos("AbaPulsos", "G10-FP v2 1a do pad (SET +7 V/200 ms; RESET 3x -6 V/1 ms; leitura +2 V)"))
+n_lista = {"n": 0}
+orig = m.pulso
+def conta(*a_, **k_):
+    n_lista["n"] += 1
+    return orig(*a_, **k_)
+m.pulso = conta
+m.exp_pulsos(dict(pv2, etapa="G10-FP", param="FP"))
+a = ARQS[-1]
+L = [l for l in a.linhas if l["n"] > 0]
+checar(n_lista["n"] == 3 * 1 + 3 * 3, f"3 SET + 3 trens de 3 RESET = 12 pulsos ({n_lista['n']})")
+checar(len(L) == 6 and [l["V_write_V"] for l in L][:2] == [7.0, -6.0], "6 leituras, SET primeiro")
+checar(all(l["atraso_leitura_ms"] >= 990 for l in L), f"leitura >= 1 s apos o pulso (min {min(l['atraso_leitura_ms'] for l in L):.0f} ms)")
+checar(all(l["V_read_V"] == 2.0 for l in L), "leitura a +2 V")
+
 print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
 sys.exit(1 if FALHAS else 0)

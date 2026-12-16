@@ -777,6 +777,8 @@ class Motor:
                        "R_imediata_ohm": 1.0 / Gi if Gi > 0 else float("nan")})
             comp = comp or P.get("comp_imed", False)
         if precisao:
+            if p.get("atraso_leitura"):                # leitura com atraso fixo apos o fim do pulso (relaxacao)
+                self.ctx.esperar_ate(self.inst_para_pc(P["t_fim"]) + float(p["atraso_leitura"]))
             L = self.ler(p["V_read"], p["t_read"], p["media_read"], p["nplc_read"], p["compliance"],
                          p.get("faixa_i", "AUTO"), int(p.get("n_amostras", 10)), bias=p.get("base", 0.0))
             I, atraso, comp = L["I"], (L["t_ini"] - P["t_fim"]) * 1e3, comp or L["comp"]
@@ -824,7 +826,8 @@ class Motor:
         elif modo == "Alternado":
             seq = []
             for i in range(n_p):
-                seq.append((p["V_set"], p["w_set"]) if i % 2 == 0 else (p["V_reset"], p["w_reset"]))
+                seq.append((p["V_set"], p["w_set"], int(p.get("n_set", 1) or 1)) if i % 2 == 0
+                           else (p["V_reset"], p["w_reset"], int(p.get("n_reset", 1) or 1)))
             series = [("ALT", seq)]
         elif modo == "Amplitudes":
             amps = list(p["amplitudes"])
@@ -852,7 +855,7 @@ class Motor:
         t_ref = self.est_referencia(p.get("reset_ref"), p)
         self.ctx.total(sum(t_ref + self.est_leitura(p["t_read"]) +
                            sum(max(self.est_pulso(w) + self.est_leitura(p["t_read"]), p.get("periodo", 0))
-                               for _, w in seq) for _, seq in series))
+                               for _, w, *_ in seq) for _, seq in series))
         self.iniciar()
         try:
             for nome, seq in series:
@@ -868,7 +871,10 @@ class Motor:
                           "compliance_flag": int(L["comp"])}
                     linhas.append(ln); self.ctx.ponto(ln)
                 t_ult = None
-                for j_seq, (Vw, w) in enumerate(seq):
+                for j_seq, item in enumerate(seq):
+                    Vw, w = item[0], item[1]
+                    for _ in range((item[2] if len(item) > 2 else 1) - 1):    # trem: leitura so apos o ultimo pulso
+                        self.pulso(Vw, w, p.get("base", 0.0), p.get("nplc_pulso", 0.01), p["compliance"], p.get("faixa_pulso"))
                     if p.get("periodo", 0) > 0 and t_ult is not None:
                         self.ctx.esperar_ate(self.inst_para_pc(t_ult + p["periodo"]) - 0.02)
                     n += 1
@@ -892,7 +898,7 @@ class Motor:
                                              "larguras", "V_fixo", "w_fixo", "n_pulsos", "V_read", "t_read",
                                              "media_read", "nplc_read", "base", "nplc_pulso", "compliance",
                                              "periodo", "reset_ref", "n_leitura_imediata", "leitura_precisao",
-                                             "n_prep", "repeticoes")}
+                                             "n_prep", "repeticoes", "n_set", "n_reset", "atraso_leitura")}
                 meta = _meta_txt(meta)
                 self.ctx.arquivo(Arquivo(p["etapa"], p.get("param") or modo, _cols(linhas), linhas, meta,
                                          self._resumo_larguras([l for l in linhas if l["n"] > 0]), "pulsos"))
@@ -994,7 +1000,12 @@ class Motor:
                 ordem = ordem[::-1]
             for j in range(1, fp_n + 1):
                 for est, Vw in ordem:
-                    P = self.pulso(Vw, p.get("fp_w", 0.05), 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
+                    wv = p.get("fp_w_reset", p.get("fp_w", 0.05)) if est == "HRS" else p.get("fp_w_set", p.get("fp_w", 0.05))
+                    for _ in range(int(p.get("fp_n_reset", 1) if est == "HRS" else p.get("fp_n_set", 1)) - 1):
+                        self.pulso(Vw, wv, 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
+                    P = self.pulso(Vw, wv, 0.0, p.get("nplc_pulso", 0.01), p["compliance"])
+                    if p.get("atraso_leitura"):
+                        self.ctx.esperar_ate(self.inst_para_pc(P["t_fim"]) + float(p["atraso_leitura"]))
                     L = self.ler(p["V_read"], p.get("fp_t_read", 1.0), p.get("fp_media", 0.5), p["nplc_read"], p["compliance"])
                     fps.append({"ciclo": c, "k": j, "estado": est, "V_write_V": Vw, "w_calibrada_ms": P["W_cal"] * 1e3,
                                 "I_write_A": P["I_pulso"], "V_read_V": p["V_read"], "I_read_A": L["I"],

@@ -99,7 +99,7 @@ PADROES = {
     "AbaMultinivel": dict(modo="Leitura simples", V_leitura="1, 2", t_on=1.0, media=0.5, nplc_l=1, n_amostras=10,
                           repeticoes=1, intervalo=0, valores="4, 5, 6, 7, 8, 10", aleatorio=True,
                           v_reset="0, -5, 0", v_set="0, 10, 0", **_DC),
-    "AbaPulsos": dict(modo="SET", V_set=7.0, w_set=50, V_reset=-3.5, w_reset=50, amplitudes="4, 5, 6, 7, 8, 9",
+    "AbaPulsos": dict(modo="SET", V_set=7.0, w_set=50, V_reset=-3.5, w_reset=50, n_set=1, n_reset=1, atraso_leitura=0, amplitudes="4, 5, 6, 7, 8, 9",
                       w_fixo=50, larguras="1, 2, 5, 10, 50, 100", V_fixo=7.0, aleatorio=True,
                       reset_ref="P -3.5 50 10", n_prep=5, repeticoes=2, n_pulsos=10, periodo=0,
                       **_PULSO, **_LEITURA_PULSO),
@@ -217,6 +217,9 @@ PRESETS["AbaIV"].update({
     "Calibracao: ponta suspensa 0>+1>0 V (open)": dict(vertices="0, 1, 0", passo=0.1, atraso=0.1, nplc=1, compliance=0.01, n_lacos=1, etapa="open", param="p1V", atrasos=""),
 })
 PRESETS["AbaPulsos"].update({
+    # F-P v2 (16-12-2026, investigacao 10P3/13P5): SET +7 V/200 ms; RESET em trem 3 x -6 V/1 ms; leitura +2 V, 1 s apos o pulso
+    "G10-FP v2 1a do pad (SET +7 V/200 ms; RESET 3x -6 V/1 ms; leitura +2 V)": dict(modo="Alternado", V_set=7, w_set=200, n_set=1, V_reset=-6, w_reset=1, n_reset=3, n_pulsos=6, reset_ref="", V_read=2, t_read=1, media_read=0.5, atraso_leitura=1, aleatorio=False, etapa="G10-FP", param="FP"),
+    "G10-FP v2 seguinte (RESET 3x -6 V/1 ms primeiro; SET +7 V/200 ms)": dict(modo="Alternado", V_set=-6, w_set=1, n_set=3, V_reset=7, w_reset=200, n_reset=1, n_pulsos=6, reset_ref="", V_read=2, t_read=1, media_read=0.5, atraso_leitura=1, aleatorio=False, etapa="G10-FP", param="FP"),
     # P7 (15-12-2026): RESET acima de |5 V| com pulsos curtos (<20 ms) para limitar a dose. Mesma estrutura do P6.
     "G10-P7 RESET forte e curto (-5,5..-7 V, 1..10 ms, leitura +2 V)": dict(modo="Matriz RESET", amplitudes="-5.5, -6, -6.5, -7", larguras="1, 2, 5, 10", n_pulsos=3, n_prep=10, repeticoes=2, V_set=7, w_set=50, aleatorio=True, reset_ref="P -5 20 1", V_read=2, t_read=1, media_read=0.5, etapa="G10-P7", param="RESET-FORTE"),
     # P6 (15-12-2026): busca do RESET otimo. Referencia HRS por serie (1 pulso -5 V/20 ms), preparo de 10 SET
@@ -249,7 +252,8 @@ _COMPLETAR = {
     "AbaMultinivel": dict(_DC, V_leitura="1, 2", t_on=1.0, media=0.5, nplc_l=1, n_amostras=10, repeticoes=1,
                           intervalo=0, aleatorio=True, v_reset="0, -5, 0", v_set="0, 10, 0"),
     "AbaPulsos": dict(_PULSO, **_LEITURA_PULSO, V_set=7.0, w_set=50, V_reset=-3.5, w_reset=50, w_fixo=50,
-                      V_fixo=7.0, aleatorio=True, n_prep=5, repeticoes=1, n_pulsos=10, periodo=0),
+                      V_fixo=7.0, aleatorio=True, n_prep=5, repeticoes=1, n_pulsos=10, periodo=0, n_set=1, n_reset=1,
+                      atraso_leitura=0),
     "AbaSinapse": dict(_PULSO, **_LEITURA_PULSO, w=50, reset_ref="P -3.5 50 10", aleatorio=True, ciclos=10,
                        reps=5, n_pot=50, n_dep=50),
     "AbaCiclos": dict(_DC, guardar_curvas=True, Vp_set=7.0, Vp_reset=-3.5, w=50, nplc_pulso=0.01, V_read=1.0,
@@ -319,7 +323,8 @@ def p_pulsos(c):
              larguras=[x / 1e3 for x in _lista(c["larguras"])], V_fixo=_val(c["V_fixo"]),
              aleatorio=_b(c["aleatorio"]), n_pulsos=int(_val(c["n_pulsos"])), periodo=_val(c["periodo"]),
              reset_ref=parse_ref(_txt(c["reset_ref"])), n_prep=int(_val(c["n_prep"])),
-             repeticoes=int(_val(c["repeticoes"])))
+             repeticoes=int(_val(c["repeticoes"])), n_set=int(_val(c.get("n_set", 1))),
+             n_reset=int(_val(c.get("n_reset", 1))), atraso_leitura=_val(c.get("atraso_leitura", 0)))
     vs = [p["V_set"], p["V_reset"], p["V_fixo"]] + p["amplitudes"] + _v_ref(p["reset_ref"])
     _validar_limites(max(abs(v) for v in vs), p["compliance"])
     return p

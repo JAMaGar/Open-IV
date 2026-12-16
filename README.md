@@ -177,7 +177,19 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.3.2 (14/12/2026): mapa do RESET (G10-P5)
+## 7. Mudanças da versão 1.3.5 (16/12/2026): parâmetros de pulso definidos na investigação de 15–16/12
+
+- **Modo Alternado com trens:** `n_set` e `n_reset` (aba Pulsos: "Pulsos por escrita SET/RESET"). Cada escrita aplica N pulsos iguais, e a leitura é feita só depois do último.
+- **Atraso fixo da leitura:** `atraso_leitura` (s, aba Pulsos). A leitura de precisão começa um tempo fixo depois do fim do pulso, porque o estado relaxa com log(t).
+- **F-P v2:** presets `G10-FP v2 1a do pad` (SET primeiro) e `G10-FP v2 seguinte` (RESET primeiro). SET +7 V / 200 ms; RESET 3 × (−6 V / 1 ms); leitura +2 V, 1 s depois do pulso. Os presets antigos da F-P continuam disponíveis.
+- **F-P dos ciclos:** `fp_w_set`, `fp_w_reset`, `fp_n_set`, `fp_n_reset` e `atraso_leitura`.
+- **Base:** investigação no 10P3 e no 13P5 (`90_Analise\2026-12-15_DX_PS551-0h_10P3_investigacao`). O SET é controlado pelo tempo e o RESET pela amplitude; o estado relaxa com log(t).
+
+## 7.0.0 Mudanças da versão 1.3.4 (15/12/2026)
+
+- Preset `G10-P7` (RESET forte e curto, −5,5 a −7 V, 1 a 10 ms).
+
+## 7.0.0.1 Mudanças da versão 1.3.2 (14/12/2026): mapa do RESET (G10-P5)
 
 - `analise.mapa_reset`: a **fração apagada** passa a ser medida sobre o **ganho do SET**, (I_LRS − I_fim)/(I_LRS − I_inicial). Antes era 1 − I_fim/I_LRS, sobre a corrente total, dominada pela condução de base. Na leitura a +1 V o SET acrescenta só ~5–10 %, e a fração nunca chegava a 50 % (10P1, 14-12-2026). Valores > 100 % significam que o RESET apagou abaixo do estado inicial da série.
 - A sugestão exige ≥ 50 % em **todas** as repetições (a dispersão entre repetições é grande) e LRS seguinte ≥ 90 %.

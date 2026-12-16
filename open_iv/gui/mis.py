@@ -188,6 +188,11 @@ class AbaPulsos(AbaMedida):
         self.add(pf, "w_set", Campo(pf, "Largura SET", 50, "ms"))
         self.add(pf, "V_reset", Campo(pf, "V do pulso RESET", -3.5, "V"))
         self.add(pf, "w_reset", Campo(pf, "Largura RESET", 50, "ms"))
+        self.add(pf, "n_set", Campo(pf, "Pulsos por escrita SET (Alternado)", 1))
+        self.add(pf, "n_reset", Campo(pf, "Pulsos por escrita RESET (Alternado)", 1,
+                                      dica="Trem de pulsos iguais por escrita; a leitura e feita so apos o ultimo."))
+        self.add(pf, "atraso_leitura", Campo(pf, "Atraso da leitura apos o pulso (0 = o menor)", 0, "s",
+                                             dica="Leitura com atraso fixo apos o fim do pulso (o estado relaxa com log t)."))
         secao(pf, "SERIES (Amplitudes / Larguras)")
         self.add(pf, "amplitudes", Campo(pf, "Amplitudes", "4, 5, 6, 7, 8, 9", "V"))
         self.add(pf, "w_fixo", Campo(pf, "Largura fixa (Amplitudes)", 50, "ms"))
