@@ -245,5 +245,21 @@ m.exp_ciclos(dict(modo="Pulsado", N=2, Vp_set=7, Vp_reset=-6, w=0.05, w_reset=0.
                   nplc_read=1, compliance=0.01, bloco=100, parar_ruptura=True, fp_cada=0, etapa="G08-C2"))
 checar(ws == [(7, 50.0), (-6, 1.0), (-6, 1.0), (-6, 1.0)] * 2, f"ciclo: 1 SET 50 ms + 3 RESET -6 V/1 ms ({len(ws)} pulsos)")
 
+print("== 12. Resposta truncada do :READ?: recuperacao por :FETC? (1.3.7) ==")
+tr = SimTransporte("mis", baud=57600, tempo_real=False); tr.open()
+k = Keithley2400(); msgs = []
+k.log = lambda m_, t_="info": msgs.append(m_)
+k.conectar(tr, 57600)
+ARQS.clear()
+m = Motor(Contexto(k, log=lambda m_, t_="info": None, ao_arquivo=lambda a: ARQS.append(a)))
+tr.truncar_proximos = 1
+m.exp_iv(dict(vertices=[0, 3, 0], passo=0.1, atraso=0.05, nplc=0.1, compliance=0.01, n_lacos=2, etapa="G04-E2", rotulo="L"))
+checar(len(ARQS) == 2 and all(len(a.linhas) == 61 for a in ARQS), f"varredura completa apesar da resposta truncada ({[len(a.linhas) for a in ARQS]} pontos por laco)")
+checar(any("FETC" in x for x in msgs), "aviso no log: dados pedidos de novo com :FETC?")
+checar(tr.n_overrun == 0 and not [e for e in tr.erros], "sem erros residuais na fila do 2400")
+ref = Motor(Contexto(k, log=lambda m_, t_="info": None, ao_arquivo=lambda a: ARQS.append(a)))
+ARQS.clear(); ref.exp_iv(dict(vertices=[0, 3, 0], passo=0.1, atraso=0.05, nplc=0.1, compliance=0.01, n_lacos=2, etapa="G04-E2", rotulo="L"))
+checar(len(ARQS) == 2, "a proxima medida segue normal")
+
 print("RESULTADO: " + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S)"))
 sys.exit(1 if FALHAS else 0)

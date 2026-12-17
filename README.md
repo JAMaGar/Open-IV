@@ -177,7 +177,14 @@ O programa foi testado contra um simulador do subconjunto SCPI usado (que agora 
 
 ---
 
-## 7. Mudanças da versão 1.3.6 (16/12/2026)
+## 7. Mudanças da versão 1.3.7 (17/12/2026): leitura robusta da resposta do 2400
+
+**Problema (A5, 6P1, 17/12):** 4 vezes (M2 e G06 ×3) o `:READ?` devolveu só os ~65 primeiros bytes da resposta e parou; o programa esperava o tempo limite (de 1 a 17 min), acusava "Resposta inválida" e a varredura se perdia. O 2400 apitou nas quatro. Testes sem tensão provaram que o caminho serial entrega respostas de 8 kB e 35 kB sem falha.
+- **Recuperação por `:FETC?`:** se a resposta vier incompleta, o driver registra a fila de erros do 2400 e os erros da porta, limpa o buffer e **pede os mesmos dados de novo** (`:FETC?`, até 2 vezes), sem repetir a medida nem a tensão. O 2400 guarda a última varredura. Verificado no instrumento real: `:FETC?` devolve exatamente os mesmos pontos do `:READ?`.
+- **Leitura em bloco** (`_Win32Serial.readline`): em vez de 1 byte por chamada, lê o que já está no buffer da porta (`ClearCommError`); os erros da porta (overrun, framing) ficam em `erros_comm` e entram no log de falhas.
+- Simulador: `truncar_proximos` reproduz a falha; `teste_1_3.py` grupo 12.
+
+## 7.0.0.0.1 Mudanças da versão 1.3.6 (16/12/2026)
 
 - **Sinapse (LTP/LTD):** largura própria da depressão (`w_dep`, aba Sinapse "Largura da depressão"). Uso na campanha: potenciação +7 V / 50 ms, depressão −4,5 V / 1 ms.
 - **Ciclos pulsados:** RESET com largura e trem próprios (`w_reset`, `n_reset`). Uso na campanha: endurance com RESET 3 × (−6 V / 1 ms).

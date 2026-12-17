@@ -606,15 +606,60 @@ class Keithley2400:
             self.write(":READ?")
             resp = self.readline(timeout=timeout)
             t_pc = time.perf_counter()
-            if not resp:
-                raise ErroInstrumento(f"Sem resposta ao :READ? (timeout {timeout:.1f} s)")
-            out = self._parse(resp, n)
+            try:
+                if not resp:
+                    raise ErroInstrumento(f"Sem resposta ao :READ? (timeout {timeout:.1f} s)")
+                out = self._parse(resp, n)
+            except ErroInstrumento as e0:
+                # 17-12-2026 (A5, 4 falhas): a resposta chegava truncada (~65 bytes) e a medida inteira se perdia.
+                # O 2400 guarda a varredura: limpa a porta e pede os MESMOS dados de novo (:FETC?), sem medir de novo.
+                out = self._recuperar_leitura(n, e0, resp, t_tx)
+                t_pc = time.perf_counter()
             out["V_prog"] = np.asarray(valores, dtype=float)
             if out["V"] is None:
                 out["V"] = out["V_prog"].copy()
             out["t_pc"] = t_pc
             out["t_tx"] = t_tx
             return out
+
+    def _recuperar_leitura(self, n, erro, resp, t_tx):
+        """
+        Resposta do :READ? incompleta/invalida: registra a causa (fila de erros do 2400 e erros da porta),
+        limpa a porta e repete a leitura dos dados com :FETC? (ate 2 vezes). Se falhar, levanta o erro
+        original com o diagnostico. Nao reaplica a tensao: a varredura ja foi feita.
+        """
+        ne = (4 if self._medir_v else 3) if self._modo == "V" else 3
+        diag = []
+        try:
+            ec = self.t.erros_comm() if hasattr(self.t, "erros_comm") else 0
+        except Exception:
+            ec = 0
+        self._log(f"Resposta do :READ? incompleta ({len(resp or '')} de ~{n * ne * 14} bytes; erros da porta: "
+                  f"{ec or 'nenhum'}): {erro}. Pedindo os dados de novo com :FETC? (sem repetir a medida).", "warn")
+        time.sleep(0.5)
+        try:
+            self.t.flush_input()
+            self._pendentes = 0
+            fila = self.erros()
+            diag.append(f"fila de erros do 2400: {fila or 'vazia'}")
+        except Exception as e:
+            diag.append(f"nao foi possivel ler a fila de erros ({e})")
+        for tentativa in (1, 2):
+            try:
+                self.write(":FETC?")
+                r = self.readline(timeout=t_tx * 1.5 + 20.0)
+                out = self._parse(r, n)
+                self._log(f"Dados recuperados com :FETC? (tentativa {tentativa}); {n} pontos.", "warn")
+                out["recuperado"] = True
+                return out
+            except ErroInstrumento as e:
+                diag.append(f":FETC? tentativa {tentativa}: {e}")
+                try:
+                    self.t.flush_input()
+                except Exception:
+                    pass
+                time.sleep(1.0)
+        raise ErroInstrumento(f"{erro}. Recuperacao por :FETC? falhou ({'; '.join(diag)})")
 
     def _preparar_lista(self, valores, sour_del, trig_del, bias, func):
         n = len(valores)

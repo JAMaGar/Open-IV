@@ -116,6 +116,13 @@ class TransporteSerial:
         self._resto = b""
         return bytes(buf).decode("ascii", errors="replace").strip()
 
+    def erros_comm(self, zerar=True):
+        """Bits de erro da porta desde a ultima consulta (CE_RXOVER 1, CE_OVERRUN 2, CE_RXPARITY 4, CE_FRAME 8)."""
+        v = getattr(self._ser, "erros_comm", 0) if self._ser is not None else 0
+        if zerar and self._ser is not None and hasattr(self._ser, "erros_comm"):
+            self._ser.erros_comm = 0
+        return int(v)
+
     def flush_input(self):
         self._resto = b""
         try:
@@ -237,24 +244,45 @@ class _Win32Serial:
         return n.value
 
     def readline(self, timeout=5.0):
+        """
+        Le ate o fim da linha. Desde a 1.3.7 le em BLOCO (os bytes que ja estao no buffer da porta),
+        em vez de 1 byte por chamada: respostas de ~36 kB (listas de 602 pontos) esvaziam o buffer do
+        driver bem mais depressa e perdem menos bytes com o PC ocupado. Os bytes que sobrarem depois
+        do fim da linha ficam em _resto para a proxima chamada. Erros da porta (overrun, framing...)
+        ficam acumulados em erros_comm (campo de diagnostico, ClearCommError).
+        """
         import ctypes
         import ctypes.wintypes as wt
-        buf = ctypes.create_string_buffer(1)
-        rc = wt.DWORD()
+
+        class COMSTAT(ctypes.Structure):
+            _fields_ = [("flags", wt.DWORD), ("cbInQue", wt.DWORD), ("cbOutQue", wt.DWORD)]
+        rc, err, st = wt.DWORD(), wt.DWORD(), COMSTAT()
         out = bytearray()
         t_lim = time.perf_counter() + timeout
-        while time.perf_counter() < t_lim:
-            self._k.ReadFile(self._h, buf, 1, ctypes.byref(rc), None)
-            if rc.value == 0:
-                continue
-            b = buf.raw[0]
-            if b in (10, 13):
-                if out:
-                    break
-                continue
-            out.append(b)
+        pend = bytearray(getattr(self, "_resto", b""))
+        self._resto = b""
+        while True:
+            for i, b in enumerate(pend):
+                if b in (10, 13):
+                    if out:
+                        self._resto = bytes(pend[i + 1:]).lstrip(b"\r\n")
+                        return out.decode("ascii", errors="replace").strip()
+                    continue
+                out.append(b)
+            pend = bytearray()
+            if time.perf_counter() >= t_lim:
+                break
+            self._k.ClearCommError(self._h, ctypes.byref(err), ctypes.byref(st))
+            if err.value:
+                self.erros_comm = getattr(self, "erros_comm", 0) | err.value
+            n = max(1, min(int(st.cbInQue), 4096))
+            buf = ctypes.create_string_buffer(n)
+            self._k.ReadFile(self._h, buf, n, ctypes.byref(rc), None)
+            if rc.value:
+                pend = bytearray(buf.raw[:rc.value])
         return out.decode("ascii", errors="replace").strip()
 
     def reset_input_buffer(self):
+        self._resto = b""
         if self._h is not None:
             self._k.PurgeComm(self._h, 0x000A)

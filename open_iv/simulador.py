@@ -180,6 +180,8 @@ class SimTransporte:
         self._parcial_ocup = 0            # bytes da linha parcial que chegaram com o interpretador ocupado
         self._descartando = False         # linha corrompida por overrun: ignora ate o proximo LF
         self._inicio_cmd = 0.0
+        self.truncar_proximos = 0         # proximas N respostas de :READ? chegam truncadas (como na falha real de 17-12-2026)
+        self._ultima_lista = ""
         self.falha = None                 # uma das FALHAS (None = instrumento e amostra normais)
         self.falha_apos_s = 0.0           # instante (relogio simulado) a partir do qual a falha vale
         self.reset()
@@ -444,6 +446,8 @@ class SimTransporte:
             s["elems"] = [x.strip() for x in arg.split(",")]
         elif h == ":READ?":
             self._ler()
+        elif h in (":FETC?", ":FETCH?"):
+            self._responder(self._ultima_lista)
         else:
             pass  # demais comandos: aceitos sem efeito no modelo
 
@@ -532,4 +536,9 @@ class SimTransporte:
         if f == "VOLT" and hasattr(self.dev, "registrar_degrau"):
             self.dev.registrar_degrau(self.t, s["lev"]["VOLT"])
         if devolver:
-            self._responder(",".join(f"{x:+.6E}" for x in vals))
+            txt = ",".join(f"{x:+.6E}" for x in vals)
+            self._ultima_lista = txt
+            if self.truncar_proximos > 0:
+                self.truncar_proximos -= 1
+                txt = txt[:65]                # so o comeco da resposta, sem fim de linha
+            self._responder(txt)
